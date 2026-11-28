@@ -97,12 +97,34 @@ curl http://服务器IP/api/test      # 200，走 Nginx 代理转发到 8080
 systemctl is-active mysqld redis nginx mental-health   # 全部 active
 ```
 
-## 6. 打包说明
+## 6. 公网访问（Cloudflare Quick Tunnel）
+
+虚拟机只有内网 IP `192.168.1.50`，无公网 IP、无法做路由器端口映射。用 cloudflared
+由内向外建立隧道，公网用户通过 HTTPS 域名访问，流量最终落到本机 Nginx(:80)。
+
+```bash
+# 二进制从宿主机经镜像下载后 scp 到虚拟机 /usr/local/bin/cloudflared
+cp deploy/cloudflared.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now cloudflared
+# 从日志取当前公网域名
+grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
+```
+
+关键点：
+- 校园网 DNS 不返回 SRV 记录（`_v2-origintunneld._tcp.argotunnel.com`），必须加
+  `--region us` 绕过边缘发现，否则隧道报 530 / "Could not lookup srv records"。
+- `--protocol http2` 走 7844/443 出站端口，兼容性最好；边缘 IP 需能直连。
+- **Quick Tunnel 域名每次重启会变化**，属于免费方案限制；要固定域名需 Cloudflare 账号 +
+  自有域名（named tunnel）或改用自己的公网服务器做 frp。
+- 被客户端中断的 SSE 流可能悬挂占用连接，导致后续流式请求无响应；重启
+  `mental-health` 服务即可恢复，长期方案是给流式端点加超时与取消传播。
+
+## 7. 打包说明
 
 本地用 JDK 26 也能打包：maven-compiler-plugin 配置了 `release 17`，
 实测 class major version = 61，服务器 JDK 17 可直接运行，无需换 JDK 重新打包。
 
-## 7. 其他环境的低内存调优（可选）
+## 8. 其他环境的低内存调优（可选）
 
 若部署到 1核1G 的机器，使用 `start-server.sh`（`-Xmx192m` + SerialGC）、
 `mysql-small.cnf`、`redis-small.conf`，并务必创建 1-2G Swap。

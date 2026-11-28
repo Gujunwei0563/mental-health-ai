@@ -1,0 +1,23 @@
+[Unit]
+Description=Cloudflare Quick Tunnel - expose local Nginx on port 80
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# --region us 绕过校园网 DNS 不返回 SRV 记录的问题
+# http2 协议走 7844/443 出站端口，兼容性最好
+ExecStart=/usr/local/bin/cloudflared tunnel \
+  --url http://127.0.0.1:80 \
+  --protocol http2 \
+  --region us \
+  --edge-ip-version 4 \
+  --no-autoupdate \
+  --loglevel info
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/var/log/cloudflared.log
+StandardError=append:/var/log/cloudflared.log
+
+[Install]
+WantedBy=multi-user.target
