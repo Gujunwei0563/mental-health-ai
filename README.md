@@ -71,7 +71,10 @@ npm run dev                   # 默认 5173，已配置 /api 代理到 8080
 
 ### 部署
 
-生产部署指引见 `ai-spingboot/deploy/README.md`。该文档基于 openEuler 24.03 虚拟机的真实部署过程编写（2026-11-28 端到端验收通过），包含 DNS 修复、MySQL 8 配置注意项、Nginx 反向代理、systemd 服务与密钥注入方式。
+- **完整部署说明书**：[DEPLOYMENT-GUIDE.md](./DEPLOYMENT-GUIDE.md) — 架构、环境、密钥管理、全流程命令、7 个排障实录、验收清单、运维手册、已知限制
+- **精简部署清单**：`ai-spingboot/deploy/README.md`
+
+上述文档基于 openEuler 24.03 虚拟机 + Cloudflare 公网隧道的真实部署过程编写（2026-11-28 端到端验收通过），包含 DNS 修复、MySQL 8 配置注意项、Nginx 反向代理、systemd 密钥注入与 SSE 排障。
 
 ## 目录结构
 
