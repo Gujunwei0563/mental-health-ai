@@ -1,9 +1,13 @@
 # 心晴 · 心理健康教育 AI 助手 — 部署说明书
 
-> 版本：v1.0　|　编写日期：2026-11-28　|　状态：**已部署上线并验收通过**
+> 版本：v1.2　|　编写日期：2026-11-28　|　状态：**已部署上线并验收通过**
 >
 > 本文档记录一次完整的前后端分离项目部署，从零环境的 VirtualBox 虚拟机到公网可访问。
 > 所有命令与结论均来自实际执行结果，不是理论推演。密钥一律以占位符表示。
+>
+> **关于公网网址**：本文档里的 `*.trycloudflare.com` 地址是临时的，会随隧道重启变化。
+> 任何写死在文档里的地址都只是「编写当时的快照」，实际访问前请按
+> [9.1 节](#91-公网域名不固定新域名是什么) 的命令取当前生效地址。
 
 ---
 
@@ -27,7 +31,7 @@
 | 项目 | 结果 |
 |---|---|
 | 局域网访问 | `http://192.168.1.50/` |
-| 公网访问 | `https://jean-partition-frozen-chose.trycloudflare.com`（每次隧道重启会变） |
+| 公网访问 | **临时域名，会变**；编写时有效地址见 [9.1 节](#91-公网域名不固定新域名是什么) |
 | 后端 | Spring Boot 3.5.15，JDK 17，systemd 托管，开机自启 |
 | 前端 | Vue 3 构建产物 37 个静态文件，Nginx 托管 |
 | 数据库 | MySQL 8.0.44，17 张表，数据已导入 |
@@ -397,7 +401,12 @@ ExecStart=/usr/local/bin/cloudflared tunnel \
 grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
 ```
 
+> 这个命令的输出就是「当前生效的网址」。隧道每次重启都会换一个新地址，
+> 旧地址随即作废并返回 530。概念与新旧域名对照见 [9.1 节](#91-公网域名不固定新域名是什么)。
+
 连接成功标志：日志出现 `Registered tunnel connection ... protocol=http2`。
+仅凭 `systemctl is-active cloudflared` 为 `active` **不能**判断隧道可用——
+进程活着但连接已断时，公网仍会返回 530，必须确认日志里有上述注册记录。
 
 ---
 
@@ -519,7 +528,10 @@ done
 | refresh 续期 | 200，返回新 accessToken |
 | AI SSE 对话 | 131 个 message + 1 个 done + 0 error |
 
-### 7.3 公网（Cloudflare 域名）
+### 7.3 公网（Cloudflare 临时域名）
+
+> 下表是**当时的验收快照**。公网地址会随隧道重启变化，复测前先按
+> [9.1 节](#91-公网域名不固定新域名是什么) 取当前生效地址。
 
 | 检查 | 结果 |
 |---|---|
@@ -544,7 +556,19 @@ systemctl status mysqld redis nginx mental-health cloudflared --no-pager
 systemctl restart mental-health
 journalctl -u mental-health -f --no-pager
 
-# 查看当前公网域名
+# 查看当前公网域名（最后一行才是生效的；重启后一定变）
+grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
+
+# 验证该域名现在能不能用（200 才算可用）
+URL=$(grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1)
+curl -s -o /dev/null -w "%{http_code}\n" "$URL/"
+
+# 隧道连接是否真的注册了（只看 is-active 不够，可能是 active 但已断）
+grep -i "Registered tunnel connection" /var/log/cloudflared.log | tail -1
+
+# 隧道断连时：重启并重新取域名
+systemctl restart cloudflared
+sleep 14
 grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
 
 # 隧道日志
@@ -588,28 +612,77 @@ ssh root@192.168.1.50 'systemctl start mental-health; sleep 12; \
 | 页面打不开 | `systemctl is-active nginx` | `systemctl restart nginx` |
 | 页面开但接口 502 | `systemctl is-active mental-health` | 看 `journalctl -u mental-health`，多为后端没起来 |
 | AI 对话卡住无响应 | 内网直连 8080 是否也卡 | `systemctl restart mental-health`（见 6.7） |
-| 公网 530 | `Registered tunnel connection` 是否在日志里 | `systemctl restart cloudflared`，确认 `--region us` 仍在 |
-| 公网域名失效 / 530 | `Registered tunnel connection` 是否还在日志里 | `systemctl restart cloudflared`，重新取域名（见第 9 节） |
+| 公网 530 / 旧链接打不开 | `Registered tunnel connection` 是否在日志里 | `systemctl restart cloudflared`，**重新取域名并通知访问者**（见 9.1） |
 | 数据库连不上 | `systemctl is-active mysqld` | 看 `/var/log/mysql/mysqld.log` |
 
 ---
 
 ## 9. 已知限制与风险
 
-### 9.1 公网域名不固定
+### 9.1 公网域名不固定（「新域名」是什么）
 
-Cloudflare Quick Tunnel 是免费临时方案，**每次虚拟机或 cloudflared 服务重启，域名都会变**。
-文档编写时的域名是 `jean-partition-frozen-chose.trycloudflare.com`；2026-11-28 15:22
-因隧道断连重启后已变为 `https://ever-template-operate-amendments.trycloudflare.com`。
-**每次隧道重启都会变**，以第 8 节取域名命令的实时结果为准。
+#### 概念
 
-要固定域名，两条路：
+你的网站有两个访问入口：
 
-1. **Cloudflare named tunnel**：需要 Cloudflare 账号 + 自有域名，用 `cloudflared tunnel login`
-   创建具名隧道并绑定 DNS 记录。
-2. **frp 反向代理**：用有公网 IP 的服务器做中转，虚拟机跑 frpc 连过去。
-   （本次探测过 `192.236.251.177`，其 22/80/7000 端口从当前网络不可达，且虚拟机
-   连不上它，故未采用。）
+| 入口 | 地址 | 谁能访问 | 会不会变 |
+|---|---|---|---|
+| 局域网 | `http://192.168.1.50/` | 同一 WiFi 内 | ❌ 固定（静态 IP） |
+| 公网 | `https://xxxx-yyyy-zzzz.trycloudflare.com` | 任何人、任何网络 | ✅ **会变** |
+
+"**新域名**"指的是：Cloudflare Quick Tunnel 每次重新建立连接时，随机分配给你的
+**新公网网址**。它不是你买了域名，也不是配置改了，而是免费临时隧道的机制。
+
+#### 新旧域名对照（本次实测）
+
+| | 地址 | 状态 |
+|---|---|---|
+| 旧域名（第 1 次启动） | `https://jean-partition-frozen-chose.trycloudflare.com` | ❌ 已失效，访问返回 **530**（Cloudflare Tunnel error） |
+| 当前域名（2026-11-28 15:22 重启后） | `https://ever-template-operate-amendments.trycloudflare.com` | ✅ 实测页面 200、API 200、AI 对话 0 错误 |
+
+日志里能看到两次分配记录：
+
+```bash
+grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log
+# https://jean-partition-frozen-chose.trycloudflare.com
+# https://ever-template-operate-amendments.trycloudflare.com   ← 最后一行才是当前生效的
+```
+
+#### 为什么会变
+
+Quick Tunnel 是 Cloudflare 提供的**免费临时隧道**：启动时由 Cloudflare 随机分配一个
+`*.trycloudflare.com` 子域名，连接断开后该域名即作废。以下任一情况都会触发换域名：
+
+- 虚拟机重启 / 关机再开机
+- `systemctl restart cloudflared`（含隧道长时间空闲断连后的手动恢复）
+- 网络切换导致隧道重连
+
+**注意**：`systemctl is-active cloudflared` 显示 `active` 只说明进程还在，
+不代表隧道连接还活着。连接断了但进程没退出时，公网访问一律 530，必须重启服务并重新取域名。
+
+#### 每次怎么拿到最新地址
+
+```bash
+grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
+```
+
+- 最后一行 = 当前生效地址
+- 顺手验证：`curl -s -o /dev/null -w "%{http_code}\n" "$(上一条命令结果)/"`
+  返回 200 才说明可用
+- 之前收藏、发给别人的旧链接会失效，需要重新发送新地址
+
+#### 要一个永不变化的地址：两条路
+
+1. **Cloudflare named tunnel（推荐）**：注册 Cloudflare 账号 + 准备一个自有域名，
+   执行 `cloudflared tunnel login` 创建具名隧道，把域名 CNAME 到隧道。
+   之后无论重启多少次，地址都是 `https://你的域名`。
+2. **frp 反向代理**：用一台有公网 IP 的服务器做中转，虚拟机跑 `frpc` 连过去，
+   外部访问 `http://公网IP:端口`。
+   （本次探测过 `192.236.251.177`，其 22/80/7000 端口从当前网络不可达，
+   且虚拟机也连不上它，故未采用。）
+
+在这两条路落地之前，本文档及任何聊天记录里写死的 `*.trycloudflare.com` 地址
+都只是**当时的快照**，请以实时命令结果为准。
 
 ### 9.2 注册接口对公网开放
 
