@@ -15,8 +15,11 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.FluxSink;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -56,7 +59,7 @@ public class PsychologicalSupportService {
     }
 
     public Flux<String> streamPsychologicalChat(Long userId, String sessionId, String userMessage) {
-        // 创建响应流
+        // BUFFER 策略避免上游快于下游时直接报错；配合 onCancel 释放上游连接
         return Flux.create(sink -> {
             // sink.next("数据1") // 发布数据
             // sink.complete(); // 完成流
@@ -96,16 +99,24 @@ public class PsychologicalSupportService {
             StringBuilder fullResponse = new StringBuilder();
 
             // 使用chatClient发送消息到Open AI
-            chatClient.prompt(prompt)
+            // 客户端断开（关页面/隧道中断）时必须取消上游订阅，否则 HTTP 连接会悬挂占满连接池
+            Disposable subscription = chatClient.prompt(prompt)
                     .user(userMessage)
                     .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, conversationId))
                     .stream()
                     .content()
+                    // 上游长时间无响应时主动结束，避免无限等待
+                    .timeout(Duration.ofSeconds(90))
                     .doOnNext(Fragment -> {
                         fullResponse.append(Fragment);
-                        sink.next(Fragment);
+                        if (!sink.isCancelled()) {
+                            sink.next(Fragment);
+                        }
                     })
                     .doOnComplete(() -> {
+                        if (sink.isCancelled()) {
+                            return;
+                        }
                         String completeRes = fullResponse.toString();
                         // 将AI返回的内容保存到数据库
                         consultationMessageService.saveAimessage(dbSessionId, completeRes, "openai");
@@ -117,10 +128,16 @@ public class PsychologicalSupportService {
                         sink.complete();
                     })
                     .doOnError(error -> {
-                        sink.error(error);
+                        if (!sink.isCancelled()) {
+                            sink.error(error);
+                        }
                     })
                     .subscribe(); // 订阅并启动流
-        });
+
+            // 取消传播：外层 Flux 被取消时释放上游订阅与底层连接
+            sink.onCancel(subscription::dispose);
+            sink.onDispose(subscription::dispose);
+        }, FluxSink.OverflowStrategy.BUFFER);
     }
 
     // 获取参数中的sessionId

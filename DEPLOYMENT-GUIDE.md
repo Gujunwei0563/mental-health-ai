@@ -452,15 +452,45 @@ grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -
 - **现象**：GitHub releases 经本地代理下载 10 分钟仅 348 KB。
 - **修复**：改用国内镜像 `https://ghfast.top/https://github.com/...`，43 秒拿到 39 MB。
 
-### 6.7 SSE 流式请求无响应
+### 6.7 SSE 流式请求无响应（充值后仍不能用 AI 的根因）
 
-- **现象**：页面、登录、普通 API 全正常，但 AI 对话请求首字节 0、超时无响应；
-  公网和内网直连 `127.0.0.1:8080` **都复现**，说明与 Nginx / 隧道无关。
-- **日志**：cloudflared 出现 `Incoming request ended abruptly: context canceled`。
-- **判断**：多次被客户端中断的 SSE 流悬挂占用了连接资源，导致后续流式请求排队卡死。
-- **应急修复**：`systemctl restart mental-health` 后立即恢复（首字节 2 秒，7912 字节）。
-- **长期方案**：给流式端点加超时与取消传播（`doOnCancel` / 背压处理 / 连接超时），
-  避免客户端断开后订阅仍占资源。
+- **现象**：页面、登录、普通 API、上游 Key 直连全部正常（充值后 `api.siliconflow.cn` 返回 200），
+  但 AI 对话请求首字节 0、超时无响应；公网和内网直连 `127.0.0.1:8080` **都复现**，
+  说明与余额、Nginx、隧道都无关。
+- **日志**：cloudflared 出现 `Incoming request ended abruptly: context canceled`；
+  后端反而**没有任何异常日志**（请求在等连接，还没进入业务逻辑）。
+- **应急修复**：`systemctl restart mental-health` 后立即恢复。
+- **根治方案**：见 [6.8](#68-sse-连接泄漏根治代码修复)。
+
+### 6.8 SSE 连接泄漏（代码级根治）
+
+**根因**：`AiService/PsychologicalSupportService.java` 的 `streamPsychologicalChat()`
+用 `Flux.create(sink -> ...)` 包装，内部手动 `chatClient.stream().content().subscribe()`
+启动上游流，却**没有注册取消传播**。客户端断开（关页面、隧道中断、切会话）时，
+外层 Flux 被取消，内部订阅仍在跑并占住底层 HTTP 连接；累积几次后连接池耗尽，
+后续所有流式请求排队等连接 → 首字节 0、无超时、无日志。这解释了"重启就好，用几次又坏"。
+
+**修复**（4 点，均在 `PsychologicalSupportService.java`）：
+
+| 改动 | 作用 |
+|---|---|
+| `Disposable subscription = ...subscribe()` 持有句柄 | 拿到可取消的订阅 |
+| `sink.onCancel(subscription::dispose)` + `onDispose` | **关键**：客户端断开时释放上游连接 |
+| `.timeout(Duration.ofSeconds(90))` | 上游长时间无响应时主动结束，不无限等待 |
+| `FluxSink.OverflowStrategy.BUFFER` + `sink.isCancelled()` 判断 | 取消后不再写入已关闭的 sink |
+
+**验证**（修复后压测）：
+
+| 场景 | 结果 |
+|---|---|
+| 内网连续 3 次对话 | 200，93 / 127 / 148 个片段，各 1 个 done，0 error |
+| 模拟 3 次客户端中途断开 | 无异常堆积 |
+| 中断后再次对话 | 200，166 个片段，首字节 2.4 秒，0 error |
+| 公网连续 2 次对话 | 200，191 / 383 个片段，各 1 个 done，0 error |
+
+**部署注意**：更新 jar 必须先 `systemctl stop mental-health`，再 scp 覆盖，最后 start。
+直接 scp 覆盖正在运行的 jar 会让旧 JVM 类加载失败（`NoClassDefFoundError`），
+这不是代码 bug，是部署顺序问题，见第 8 节更新流程。
 
 ---
 
@@ -530,17 +560,25 @@ free -h && df -h /
 
 ### 更新部署流程
 
+**必须先停服务再覆盖 jar**，否则旧 JVM 会从被替换的 jar 里加载类，抛出
+`NoClassDefFoundError`（表现为接口 500，但重启后正常）。
+
 ```bash
 # 1. 本地重新打包
 cd ai-spingboot && ./mvnw.cmd clean package -DskipTests
 cd ../mental_health_vue && npm run build
 
-# 2. 上传
+# 2. 先停后端
+ssh root@192.168.1.50 'systemctl stop mental-health'
+
+# 3. 上传
 scp ai-spingboot/target/*.jar root@192.168.1.50:/opt/app/
 scp -r mental_health_vue/dist/* root@192.168.1.50:/opt/mental-health/frontend/
 
-# 3. 重启
-ssh root@192.168.1.50 'systemctl restart mental-health'
+# 4. 再启动并确认无异常
+ssh root@192.168.1.50 'systemctl start mental-health; sleep 12; \
+  systemctl is-active mental-health; \
+  journalctl -u mental-health --no-pager --since "1 minute ago" | grep -c "未处理的异常"'
 ```
 
 ### 常见故障速查
@@ -551,7 +589,7 @@ ssh root@192.168.1.50 'systemctl restart mental-health'
 | 页面开但接口 502 | `systemctl is-active mental-health` | 看 `journalctl -u mental-health`，多为后端没起来 |
 | AI 对话卡住无响应 | 内网直连 8080 是否也卡 | `systemctl restart mental-health`（见 6.7） |
 | 公网 530 | `Registered tunnel connection` 是否在日志里 | `systemctl restart cloudflared`，确认 `--region us` 仍在 |
-| 公网域名失效 | 隧道是否重启过 | 重新取域名（Quick Tunnel 会变，见第 9 节） |
+| 公网域名失效 / 530 | `Registered tunnel connection` 是否还在日志里 | `systemctl restart cloudflared`，重新取域名（见第 9 节） |
 | 数据库连不上 | `systemctl is-active mysqld` | 看 `/var/log/mysql/mysqld.log` |
 
 ---
@@ -561,7 +599,9 @@ ssh root@192.168.1.50 'systemctl restart mental-health'
 ### 9.1 公网域名不固定
 
 Cloudflare Quick Tunnel 是免费临时方案，**每次虚拟机或 cloudflared 服务重启，域名都会变**。
-当前域名 `https://jean-partition-frozen-chose.trycloudflare.com`，重启后需重新执行第 8 节的取域名命令。
+文档编写时的域名是 `jean-partition-frozen-chose.trycloudflare.com`；2026-11-28 15:22
+因隧道断连重启后已变为 `https://ever-template-operate-amendments.trycloudflare.com`。
+**每次隧道重启都会变**，以第 8 节取域名命令的实时结果为准。
 
 要固定域名，两条路：
 
@@ -585,7 +625,8 @@ Cloudflare Quick Tunnel 是免费临时方案，**每次虚拟机或 cloudflared
 - 情绪分析、风险等级、追问建议等洞察字段目前是结构化默认值，未接真实分析模型。
 - AI 服务依赖硅基流动账户余额。此前出现过 402 `account balance is insufficient`，
   欠费时接口会走 SSE error 事件给出友好提示；充值后自动恢复，无需改配置。
-- SSE 悬挂连接问题只做了应急处理，长期方案见 [6.7](#67-sse-流式请求无响应)。
+- SSE 连接泄漏已在代码层根治（取消传播 + 超时），见 [6.8](#68-sse-连接泄漏代码级根治)；
+  但 Cloudflare 隧道本身仍可能因长时间空闲断连，需按第 8 节重启隧道并重新取域名。
 - 8080 端口不对外暴露，MySQL 3306 / Redis 6379 仅监听本机，符合最小暴露原则。
 - 数据库 root 密码强度较低，仅适用于内网学习环境；若正式对外务必更换强密码并
   创建专用应用账号。
