@@ -1,0 +1,18 @@
+[Unit]
+Description=Xinqing Mental Health AI Assistant
+After=network.target mysqld.service redis.service
+Wants=mysqld.service redis.service
+
+[Service]
+Type=simple
+# 密钥只从受保护文件注入，不进入命令行、不进代码仓库
+EnvironmentFile=/etc/mental-health/app.env
+# 4G 内存虚拟机：堆上限可放宽到 512M
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -XX:MaxMetaspaceSize=128m -XX:+ExitOnOutOfMemoryError -Dfile.encoding=UTF-8 -jar /opt/app/ai-spingboot-0.0.1-SNAPSHOT.jar
+WorkingDirectory=/opt/app
+Restart=on-failure
+RestartSec=10
+User=root
+
+[Install]
+WantedBy=multi-user.target
