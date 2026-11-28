@@ -1,0 +1,276 @@
+import { defineStore } from 'pinia'
+
+import { isGuest } from '@/api/request'
+import * as chatApi from '@/api/chat'
+import { randomId } from '@/utils/format'
+import { getItem, removeItem, setItem } from '@/utils/storage'
+
+/** 对话风格：陪伴倾听 / 结构化引导 / CBT 练习 */
+export const CHAT_MODES = [
+  { key: 'supportive', label: '倾听陪伴', desc: '以共情为主，先接住情绪', icon: 'Sunny' },
+  { key: 'guide', label: '梳理问题', desc: '帮你把困扰拆解成线索', icon: 'Compass' },
+  { key: 'cbt', label: 'CBT 练习', desc: '识别自动想法并做认知重评', icon: 'MagicStick' },
+]
+
+export const useChatStore = defineStore('chat', {
+  state: () => ({
+    sessions: [],
+    activeId: getItem('active-session') || '',
+    messages: [],
+    topics: [],
+    hotQuestions: [],
+    loadingSessions: false,
+    loadingMessages: false,
+    streaming: false,
+    error: '',
+    mode: getItem('chat-mode') || 'supportive',
+    deepThink: false,
+    streamController: null,
+    /** 最近一次回复携带的洞察数据，用于右侧面板 */
+    insight: null,
+    keyword: '',
+  }),
+  getters: {
+    activeSession: (s) => s.sessions.find((x) => x.id === s.activeId) || null,
+    isEmpty: (s) => !s.messages.length && !s.streaming,
+    lastAssistant: (s) => [...s.messages].reverse().find((m) => m.role === 'assistant') || null,
+    contextWindow: (s) => s.messages.length,
+    riskAlert: (s) => {
+      const last = [...s.messages].reverse().find((m) => m.role === 'assistant')
+      return last?.riskLevel === 'high' ? last : null
+    },
+  },
+  actions: {
+    setKeyword(kw) {
+      this.keyword = kw
+    },
+
+    async loadSessions() {
+      this.loadingSessions = true
+      try {
+        this.sessions = await chatApi.listSessions({ keyword: this.keyword })
+      } finally {
+        this.loadingSessions = false
+      }
+    },
+
+    async loadSidebarData() {
+      const [topics, hot] = await Promise.all([chatApi.getQuickTopics(), chatApi.getHotQuestions()])
+      this.topics = topics || []
+      this.hotQuestions = hot || []
+    },
+
+    async openSession(id) {
+      if (!id) return
+      // 本地遗留的旧格式会话ID（非后端 session_ 前缀）直接清除，避免无效请求
+      if (!String(id).startsWith('session_')) {
+        this.activeId = ''
+        removeItem('active-session')
+        this.messages = []
+        return
+      }
+      this.activeId = id
+      setItem('active-session', id)
+      this.insight = null
+      this.loadingMessages = true
+      try {
+        const detail = await chatApi.getSession(id)
+        this.messages = detail?.messages || []
+      } finally {
+        this.loadingMessages = false
+      }
+    },
+
+    async newSession() {
+      const session = await chatApi.createSession({ title: '新的对话', mode: this.mode })
+      // 后端建会话需携带初始消息，真实建库发生在首条消息发送时，这里不预占侧栏条目
+      this.activeId = session.id
+      this.messages = []
+      this.insight = null
+      setItem('active-session', session.id)
+      return session
+    },
+
+    async renameSession(id, title) {
+      await chatApi.renameSession(id, { title })
+      const hit = this.sessions.find((s) => s.id === id)
+      if (hit) hit.title = title
+    },
+
+    async pinSession(id, pinned) {
+      await chatApi.renameSession(id, { pinned })
+      await this.loadSessions()
+    },
+
+    async removeSession(id) {
+      await chatApi.deleteSession(id)
+      this.sessions = this.sessions.filter((s) => s.id !== id)
+      if (this.activeId === id) {
+        this.activeId = this.sessions[0]?.id || ''
+        this.messages = []
+        this.insight = null
+        if (this.activeId) await this.openSession(this.activeId)
+      }
+    },
+
+    async clearAll() {
+      await chatApi.clearSessions()
+      this.sessions = []
+      this.activeId = ''
+      this.messages = []
+      this.insight = null
+    },
+
+    setMode(mode) {
+      this.mode = mode
+      setItem('chat-mode', mode)
+    },
+
+    /** 发送一条消息（流式） */
+    send(text, { onAppend } = {}) {
+      const content = String(text || '').trim()
+      if (!content || this.streaming) return
+      // 游客态只允许浏览公开内容，发起对话时引导登录
+      if (isGuest()) {
+        if (!location.pathname.startsWith('/login')) location.href = '/login'
+        return
+      }
+
+      const userMsg = { id: randomId('tmp'), role: 'user', content, createdAt: Date.now() }
+      const draft = {
+        id: randomId('tmp'),
+        role: 'assistant',
+        content: '',
+        createdAt: Date.now(),
+        pending: true,
+        mode: this.mode,
+      }
+      this.messages.push(userMsg, draft)
+      this.error = ''
+      this.streaming = true
+      onAppend?.()
+
+      const history = this.messages
+        .filter((m) => !m.pending)
+        .slice(-20)
+        .map((m) => ({ role: m.role, content: m.content }))
+
+      const target = () => this.messages.find((m) => m.id === draft.id)
+
+      this.streamController = chatApi.streamCompletion(
+        {
+          sessionId: this.activeId || undefined,
+          mode: this.mode,
+          deepThink: this.deepThink,
+          messages: history,
+        },
+        {
+          onMeta: ({ sessionId, userMessage, messageId }) => {
+            if (sessionId && sessionId !== this.activeId) {
+              this.activeId = sessionId
+              setItem('active-session', sessionId)
+              if (!this.sessions.some((s) => s.id === sessionId)) {
+                this.sessions.unshift({
+                  id: sessionId,
+                  title: content.slice(0, 18),
+                  updatedAt: Date.now(),
+                  messageCount: 0,
+                })
+              }
+            }
+            if (messageId) {
+              const hit = target()
+              if (hit) hit.id = messageId
+              draft.id = messageId
+            }
+            if (userMessage?.id) userMsg.id = userMessage.id
+          },
+          onDelta: (chunk) => {
+            const hit = target()
+            if (hit) hit.content += chunk
+          },
+          onDone: (meta = {}) => {
+            const hit = target()
+            if (hit) {
+              hit.pending = false
+              hit.emotion = meta.emotion || hit.emotion
+              hit.riskLevel = meta.riskLevel || 'low'
+              hit.suggestions = meta.suggestions || []
+              hit.references = meta.references || []
+              hit.tokens = meta.usage?.totalTokens
+            }
+            this.insight = {
+              emotion: meta.emotion,
+              riskLevel: meta.riskLevel,
+              suggestions: meta.suggestions || [],
+              references: meta.references || [],
+              usage: meta.usage,
+            }
+            this.streaming = false
+            this.streamController = null
+            if (meta.aborted && hit && !hit.content) hit.content = '（已停止生成）'
+            this.loadSessions()
+            if (meta.aborted) this.saveAborted()
+          },
+          onError: (err) => {
+            const hit = target()
+            if (hit) {
+              hit.pending = false
+              hit.content = hit.content || '抱歉，我这边出了点问题，请稍后再试一次。'
+              hit.failed = true
+            }
+            this.error = err?.message || '生成失败'
+            this.streaming = false
+            this.streamController = null
+          },
+        },
+      )
+    },
+
+    /** 中断生成：保留已输出的部分 */
+    stop() {
+      this.streamController?.cancel?.()
+      this.streamController = null
+      this.streaming = false
+    },
+
+    async saveAborted() {
+      const last = this.messages.at(-1)
+      if (last?.role === 'assistant') last.aborted = true
+    },
+
+    /** 重新生成最后一条 AI 回复 */
+    regenerate() {
+      if (this.streaming) return
+      const idx = this.messages.map((m) => m.role).lastIndexOf('user')
+      if (idx === -1) return
+      const question = this.messages[idx].content
+      this.messages = this.messages.slice(0, idx)
+      this.send(question)
+    },
+
+    async feedback(messageId, type) {
+      const hit = this.messages.find((m) => m.id === messageId)
+      const next = hit?.feedback === type ? null : type
+      if (hit) hit.feedback = next
+      await chatApi.feedbackMessage(messageId, {
+        messageId,
+        feedback: next,
+        sessionId: this.activeId,
+      })
+    },
+
+    async removeMessage(messageId) {
+      await chatApi.deleteMessage(messageId)
+      this.messages = this.messages.filter((m) => m.id !== messageId)
+    },
+
+    reset() {
+      this.stop()
+      this.sessions = []
+      this.messages = []
+      this.activeId = ''
+      this.insight = null
+    },
+  },
+})

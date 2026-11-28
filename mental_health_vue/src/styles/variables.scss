@@ -1,0 +1,108 @@
+// 全局设计变量：心理健康场景采用「低饱和、安抚感」的自然色系
+// 该文件通过 vite.config.js 的 additionalData 自动注入，无需在业务文件中手动 @use
+@use 'sass:color';
+
+// Dart Sass 3.0 起全局 lighten()/darken() 会被移除，这里用同名函数覆盖掉废弃实现，
+// 业务代码可以继续按旧写法调用，且不再产生编译告警。
+@function lighten($color, $amount) {
+  @return color.adjust($color, $lightness: $amount);
+}
+
+@function darken($color, $amount) {
+  @return color.adjust($color, $lightness: -$amount);
+}
+
+// —— 品牌色 ——
+$color-primary: #5b8c7b; // 鼠尾草绿：平静、被疗愈
+$color-primary-dark: #497062;
+$color-lavender: #8b7bd8; // 薰衣草紫：智慧、陪伴感
+$color-sand: #e8d9bf; // 暖沙色：温暖、可靠
+$color-danger: #e05a5a; // 危机预警红
+
+// —— 中性色 ——
+$gray-900: #24312d;
+$gray-700: #45554f;
+$gray-500: #6f807a;
+$gray-400: #93a29c;
+$gray-300: #c3cec9;
+$gray-200: #e3e9e6;
+$gray-100: #f1f5f3;
+$white: #ffffff;
+
+// —— 文本 ——
+$text-primary: $gray-900;
+$text-regular: $gray-700;
+$text-secondary: $gray-500;
+$text-placeholder: $gray-400;
+
+// —— 背景 ——
+$bg-page: #f6f8f7;
+$bg-card: $white;
+$bg-soft: #eef4f1;
+$bg-sidebar: linear-gradient(180deg, #f2f7f4 0%, #eef1f8 100%);
+
+// —— 圆角 ——
+$radius-sm: 8px;
+$radius-md: 12px;
+$radius-lg: 18px;
+$radius-xl: 26px;
+$radius-full: 999px;
+
+// —— 阴影 ——
+$shadow-xs: 0 1px 2px rgba(36, 49, 45, 0.05);
+$shadow-sm: 0 2px 10px rgba(36, 49, 45, 0.06);
+$shadow-md: 0 8px 28px rgba(36, 49, 45, 0.09);
+$shadow-lg: 0 18px 48px rgba(36, 49, 45, 0.12);
+
+// —— 尺寸 ——
+$sidebar-width: 244px;
+$sidebar-width-collapsed: 68px;
+$header-height: 60px;
+
+// —— 动画 ——
+$ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+$duration-fast: 0.18s;
+$duration-base: 0.28s;
+
+// —— 断点 ——
+$bp-sm: 768px;
+$bp-md: 1024px;
+$bp-lg: 1280px;
+$bp-xl: 1520px;
+
+@mixin respond-down($w) {
+  @media screen and (max-width: $w) {
+    @content;
+  }
+}
+
+@mixin scrollbar($width: 6px) {
+  &::-webkit-scrollbar {
+    width: $width;
+    height: $width;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(111, 128, 122, 0.28);
+    border-radius: $width;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgba(111, 128, 122, 0.45);
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@mixin ellipsis($lines: 1) {
+  @if $lines == 1 {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  } @else {
+    display: -webkit-box;
+    -webkit-line-clamp: $lines;
+    line-clamp: $lines;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}

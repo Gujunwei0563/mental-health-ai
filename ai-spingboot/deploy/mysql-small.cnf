@@ -1,0 +1,25 @@
+# 1核1G 服务器 MySQL 8 低内存配置
+# 放到服务器 /etc/mysql/conf.d/mental-health.cnf 后重启 MySQL
+[mysqld]
+# InnoDB 缓冲池：MySQL 内存大户，64M 足够这个数据量
+innodb_buffer_pool_size = 32M
+innodb_log_buffer_size = 4M
+innodb_flush_log_at_trx_commit = 2
+
+# 连接数：个人项目用不到 151 个默认连接
+max_connections = 30
+
+# 各类缓存压到最小
+key_buffer_size = 16M
+tmp_table_size = 16M
+max_heap_table_size = 16M
+query_cache_size = 0
+table_open_cache = 64
+thread_cache_size = 4
+sort_buffer_size = 256K
+read_buffer_size = 256K
+read_rnd_buffer_size = 256K
+join_buffer_size = 256K
+
+# 关闭性能模式，省内存
+performance_schema = OFF

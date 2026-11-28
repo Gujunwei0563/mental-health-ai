@@ -1,0 +1,26 @@
+# ===== 根仓库统一排除规则（前后端 monorepo）=====
+
+# 敏感文件：绝不提交
+.env
+.env.local
+.env.*.local
+
+# IDE 与工具缓存
+.idea/
+.vscode/
+*.iml
+.workbuddy/
+
+# 构建产物
+target/
+dist/
+build/
+*.log
+stream_body*.txt
+
+# 依赖
+node_modules/
+
+# 系统文件
+.DS_Store
+Thumbs.db
