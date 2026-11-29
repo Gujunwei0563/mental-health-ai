@@ -21,8 +21,13 @@ export const useUserStore = defineStore('user', {
     setToken(token) {
       const prev = this.token
       this.token = token || ''
-      if (token) setItem('token', token)
-      else removeItem('token')
+      if (token) {
+        setItem('token', token)
+        // 登录/注册成功后必须清除游客标记：否则先点「游客体验」再注册的用户，
+        // guest-mode 残留为 true，发消息时被 chat.send() 判为游客直接跳登录页，
+        // 表现为「发消息后闪一下回到登录页、没有任何回复」
+        removeItem('guest-mode')
+      } else removeItem('token')
       // 账号切换（含同浏览器换人登录）时清理上一账号的本地会话指针，
       // 否则会拿新的 token 去加载旧账号的 session，后端抛 6000「会话不存在或无权访问」
       if (prev !== this.token) {

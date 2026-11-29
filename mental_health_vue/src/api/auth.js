@@ -1,5 +1,5 @@
 import request from './request'
-import { getItem, setItem } from '@/utils/storage'
+import { getItem, setItem, removeItem } from '@/utils/storage'
 
 /**
  * 登录：POST /api/user/login
@@ -12,6 +12,9 @@ export function login(data) {
     .then((data) => {
       if (data?.token) {
         setItem('token', data.token)
+        // 清除游客标记：先点「游客体验」再登录/注册的用户，若不清会在发消息时被判为游客
+        // 直接跳登录页，表现为「发消息后闪回登录页、没有任何回复」
+        removeItem('guest-mode')
         if (data.refreshToken) setItem('refresh-token', data.refreshToken)
         if (data.userInfo) setItem('profile', data.userInfo)
       }

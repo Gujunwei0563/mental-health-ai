@@ -22,7 +22,9 @@ const request = axios.create({
 })
 
 /** 游客浏览模式：仅本地标记，不访问需要登录的接口 */
-export const isGuest = () => getItem('guest-mode', false)
+// 有有效 token 时一律视为登录用户，避免残留的 guest-mode 把已登录用户误判为游客
+// （曾导致「先游客体验再注册」的用户发消息时被直接跳回登录页、无回复）
+export const isGuest = () => !getItem('token', '') && getItem('guest-mode', false)
 
 function clearCredentials() {
   removeItem('token')
