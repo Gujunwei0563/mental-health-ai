@@ -793,7 +793,45 @@ ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
 | 前端 | 停止生成后旧流回调干扰新流 | runId 机制隔离 |
 | 前端 | 深度思考开关无效、默认风格不同步、TOC 锚点错位、热线重复 key | 均已修复 |
 
-### 9.5 其他
+### 9.5 网站打不开：虚拟机 DNS 故障排查与永久修复（2026-11-29 晚）
+
+**现象**：trycloudflare 域名打不开；隧道服务 `active` 但日志反复 `failed to request quick Tunnel: context deadline exceeded`，
+或预检查 `DNS Resolution FAIL ... udp 53 i/o timeout`、`SUMMARY: Environment has critical failures`。
+
+**根因**：虚拟机的 **UDP 53 出站被宿主机 NAT 阻断**（ICMP ping 与 TCP 443 都正常，唯独 DNS 查询超时）。
+表现为 `nslookup www.baidu.com 223.5.5.5` 超时、`curl` 报 `Resolving timed out`。
+`/etc/hosts` 只能补 A 记录，无法补 cloudflared 需要的 **SRV 记录**（`_us-v2-origintunneld._tcp.argotunnel.com`），
+所以硬编码 hosts 治标不治本。
+
+**永久修复（已落地，开机自启）**：
+1. 用 Python 标准库写了个轻量 DoH 转发器 `doh-forwarder.py`（UDP 53 → HTTPS 443 的 DoH），
+   把 DNS 查询转成 `https://doh.pub/dns-query?dns=<base64url>` 请求，绕过被封的 UDP 53。
+2. 注册为 systemd 服务 `doh-forwarder.service`（`Restart=always`，开机自启），监听 `127.0.0.1:53`。
+3. `nmcli con mod enp0s3 ipv4.dns "127.0.0.1" ipv6.ignore-auto-dns yes` 让系统 DNS 指向本地转发器。
+4. `/etc/hosts` 里补了 `doh.pub`/`cloudflare-dns.com`/`api.trycloudflare.com` 的 A 记录
+   （转发器自身启动时要解析 DoH 域名，避免鸡生蛋）。
+5. 重启 `cloudflared`，预检查从 `hard_fail=true` 变为 `hard_fail=false`，成功 `Registered tunnel connection`。
+
+**以后再遇到域名打不开，按此顺序排查**：
+```bash
+# 1. 看隧道有没有拿到域名 / 是否 DNS 失败
+tail -30 /var/log/cloudflared.log | grep -E "Registered|FAIL|deadline|SUMMARY"
+# 2. 测 DNS（关键点）
+nslookup www.baidu.com 223.5.5.5
+# 3. 若 DNS 超时：确认 doh-forwarder 服务在跑
+systemctl is-active doh-forwarder          # 必须 active
+ss -tulnp | grep ':53'                      # 应有 python3 监听 127.0.0.1:53
+cat /etc/resolv.conf | grep nameserver      # 应为 127.0.0.1
+# 4. 服务挂了就重启，再重启隧道
+systemctl restart doh-forwarder && systemctl restart cloudflared
+```
+
+> 注意：trycloudflare 是**临时域名，每次隧道重启都会变**，且无 SLA。给别人访问前要重新取最新域名
+> （`grep -oP 'https://[a-z0-9-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1`）。
+> 若要稳定域名，需改用 Cloudflare 账户的 named tunnel。宿主机自身 DNS 也可能异常，
+> 用浏览器访问时若打不开，先确认是"域名变了"还是"本机 DNS 问题"（后者可改用手机热点或 `doh.pub` 解析）。
+
+### 9.6 其他
 
 - 情绪分析、风险等级、追问建议等洞察字段目前是结构化默认值，未接真实分析模型。
 - AI 服务依赖硅基流动账户余额。此前出现过 402 `account balance is insufficient`，
