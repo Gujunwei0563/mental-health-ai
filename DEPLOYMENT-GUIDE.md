@@ -726,7 +726,23 @@ ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
 在这两条路落地之前，本文档及任何聊天记录里写死的 `*.trycloudflare.com` 地址
 都只是**当时的快照**，请以实时命令结果为准。
 
-### 9.2 注册接口对公网开放
+### 9.2 游客体验每日限额（2026-11-29 新增）
+
+未登录访客点「游客体验」后可直接与 AI 对话，**每人每天 5 次**（按浏览器 `guest-id` 计数）。
+
+| 项 | 说明 |
+|---|---|
+| 限额 | 5 次/天，Redis key `guest:daily:{date}:{sha256(guestId)}`，TTL 到当天 23:59 自然重置 |
+| 接口 | `GET /api/guest/quota?guestId=xxx`（查剩余）、`POST /api/guest/stream`（对话），均已加入 PUBLIC_PATHS |
+| 隔离 | 前端生成 `xq-guest-id` 持久化在 localStorage；AI 记忆用 `conversation_guest_{guestId}` 隔离 |
+| 数据 | 游客会话**不落库、不建 session**，内存记忆，服务重启即清空（临时体验定位） |
+| 超限 | 返回 SSE `error` 事件 + code `6003`，前端消息气泡提示「登录后继续」 |
+| 回归安全 | 登录用户仍走原 `/api/psychological-chat/*` 链路，不受游客限额影响（已实测 messageId 正常回填） |
+| Redis 故障 | 降级放行（不阻断游客），限额在 Redis 恢复前失效 |
+
+> 若想改额度，改 `GuestChat.java` 的 `DAILY_QUOTA` 常量，重新打包 jar 部署即可。
+
+### 9.3 注册接口对公网开放
 
 任何拿到链接的人都能注册账号并调用 AI，**API Key 额度会被他人消耗**。
 学习演示阶段可接受；长期挂外网建议：
@@ -735,7 +751,7 @@ ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
 - 给 AI 调用加限流（当前已有登录限速，但无对话频次限制）
 - 监控硅基流动账户余额
 
-### 9.3 其他
+### 9.4 其他
 
 - 情绪分析、风险等级、追问建议等洞察字段目前是结构化默认值，未接真实分析模型。
 - AI 服务依赖硅基流动账户余额。此前出现过 402 `account balance is insufficient`，
