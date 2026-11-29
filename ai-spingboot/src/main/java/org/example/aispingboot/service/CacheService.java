@@ -26,6 +26,7 @@ public class CacheService {
     private static final String KEY_ASSESSMENT_CATEGORIES = "assessment:categories";
     private static final String KEY_KNOWLEDGE_CATEGORIES = "knowledge:categories";
     private static final String KEY_HOT_KEYWORDS = "knowledge:hot-keywords";
+    private static final String KEY_GUEST_DAILY = "guest:daily:";
 
     private static final int MAX_LOGIN_FAILURES = 5;
     private static final int LOGIN_LOCK_MINUTES = 15;
@@ -90,6 +91,44 @@ public class CacheService {
 
     public void clearLoginFailures(String username) {
         redisTemplate.delete(loginFailKey(username));
+    }
+
+    // ==================== 游客每日限流 ====================
+
+    /**
+     * 游客当日已用次数（未使用返回 0）。Redis 不可用时降级为 0，保证业务不中断。
+     */
+    public int getGuestDailyCount(String guestId) {
+        Object value = safeGet(guestDailyKey(guestId));
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    /**
+     * 游客当日使用次数 +1，首次使用时设置 TTL 到当天 23:59:59（自然日重置）。
+     * 返回自增后的值。Redis 不可用时降级返回 0（不阻断游客）。
+     */
+    public int incrGuestDailyCount(String guestId) {
+        String key = guestDailyKey(guestId);
+        try {
+            Long n = redisTemplate.opsForValue().increment(key);
+            int count = n == null ? 1 : n.intValue();
+            if (count == 1) {
+                // 只在首次设置过期，避免每次调用都刷新 TTL
+                java.time.LocalDate tomorrow = java.time.LocalDate.now().plusDays(1);
+                java.time.LocalDateTime midnight = tomorrow.atStartOfDay();
+                long seconds = java.time.Duration.between(java.time.LocalDateTime.now(), midnight).getSeconds();
+                redisTemplate.expire(key, Duration.ofSeconds(Math.max(seconds, 60)));
+            }
+            return count;
+        } catch (DataAccessException e) {
+            return 0;
+        }
+    }
+
+    private static String guestDailyKey(String guestId) {
+        // guestId 为客户端随机串，做摘要避免污染 Redis key 空间 / 注入
+        String date = java.time.LocalDate.now().toString();
+        return KEY_GUEST_DAILY + date + ":" + sha256Hex(guestId == null ? "" : guestId);
     }
 
     // ==================== 业务缓存 ====================

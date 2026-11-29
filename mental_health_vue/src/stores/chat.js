@@ -28,6 +28,8 @@ export const useChatStore = defineStore('chat', {
     streamController: null,
     /** 最近一次回复携带的洞察数据，用于右侧面板 */
     insight: null,
+    /** 游客当天剩余免费对话次数（登录用户为 null） */
+    guestRemaining: null,
     keyword: '',
   }),
   getters: {
@@ -136,15 +138,11 @@ export const useChatStore = defineStore('chat', {
       setItem('chat-mode', mode)
     },
 
-    /** 发送一条消息（流式） */
+    /** 发送一条消息（流式）；游客走 /api/guest/stream（每日限额），登录用户走原链路 */
     send(text, { onAppend } = {}) {
       const content = String(text || '').trim()
       if (!content || this.streaming) return
-      // 游客态只允许浏览公开内容，发起对话时引导登录
-      if (isGuest()) {
-        if (!location.pathname.startsWith('/login')) location.href = '/login'
-        return
-      }
+      const guest = isGuest()
 
       const userMsg = { id: randomId('tmp'), role: 'user', content, createdAt: Date.now() }
       const draft = {
@@ -167,14 +165,8 @@ export const useChatStore = defineStore('chat', {
 
       const target = () => this.messages.find((m) => m.id === draft.id)
 
-      this.streamController = chatApi.streamCompletion(
-        {
-          sessionId: this.activeId || undefined,
-          mode: this.mode,
-          deepThink: this.deepThink,
-          messages: history,
-        },
-        {
+      // 公共回调：两个通道共用消息追加、洞察、状态收尾
+      const handlers = {
           onMeta: ({ sessionId, userMessage, messageId }) => {
             if (sessionId && sessionId !== this.activeId) {
               this.activeId = sessionId
@@ -222,25 +214,55 @@ export const useChatStore = defineStore('chat', {
               references: meta.references || [],
               usage: meta.usage,
             }
+            // 游客剩余次数
+            if (meta.guestRemaining != null) this.guestRemaining = meta.guestRemaining
             this.streaming = false
             this.streamController = null
             if (meta.aborted && hit && !hit.content) hit.content = '（已停止生成）'
-            this.loadSessions()
+            if (!guest) this.loadSessions()
             if (meta.aborted) this.saveAborted()
           },
           onError: (err) => {
             const hit = target()
+            const quotaHit = err?.code === '6003'
             if (hit) {
               hit.pending = false
-              hit.content = hit.content || '抱歉，我这边出了点问题，请稍后再试一次。'
+              hit.content = quotaHit
+                ? '今日免费体验次数已用完，登录后即可继续和我聊天～'
+                : (hit.content || '抱歉，我这边出了点问题，请稍后再试一次。')
               hit.failed = true
             }
+            if (quotaHit) this.guestRemaining = 0
             this.error = err?.message || '生成失败'
             this.streaming = false
             this.streamController = null
           },
-        },
-      )
+        }
+
+      if (guest) {
+        // 游客：不建会话、不落库，直接走限额接口
+        this.streamController = chatApi.guestStreamCompletion(
+          { userMessage: content, mode: this.mode },
+          handlers,
+        )
+      } else {
+        // 登录用户：原链路（建会话 + 落库 + 记忆）
+        this.streamController = chatApi.streamCompletion(
+          {
+            sessionId: this.activeId || undefined,
+            mode: this.mode,
+            deepThink: this.deepThink,
+            messages: history,
+          },
+          handlers,
+        )
+      }
+    },
+
+    /** 初始化游客剩余次数 */
+    async initGuestQuota() {
+      const res = await chatApi.fetchGuestQuota()
+      if (res?.remaining != null) this.guestRemaining = res.remaining
     },
 
     /** 中断生成：保留已输出的部分 */

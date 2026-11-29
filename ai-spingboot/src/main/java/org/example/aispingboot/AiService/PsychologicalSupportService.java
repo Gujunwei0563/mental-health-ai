@@ -140,6 +140,49 @@ public class PsychologicalSupportService {
         }, FluxSink.OverflowStrategy.BUFFER);
     }
 
+    /**
+     * 游客流式对话：与登录用户用同一套 ChatClient + 提示词 + 记忆机制，
+     * 但不落数据库、不建会话，用 guestId 隔离记忆。服务重启后游客记忆清空，符合临时体验定位。
+     * 保留取消传播与超时，避免连接泄漏。
+     */
+    public Flux<String> streamGuestChat(String guestId, String userMessage, String mode) {
+        return Flux.create(sink -> {
+            String conversationId = "conversation_guest_" + guestId;
+            List<Message> userMessages = new ArrayList<>();
+            userMessages.add(new UserMessage(userMessage));
+            chatMemory.add(conversationId, userMessages);
+            Prompt prompt = new Prompt(List.of(
+                    new SystemMessage(PromptManage.systemPromptFor(mode))
+            ));
+
+            StringBuilder fullResponse = new StringBuilder();
+            Disposable subscription = chatClient.prompt(prompt)
+                    .user(userMessage)
+                    .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .stream()
+                    .content()
+                    .timeout(Duration.ofSeconds(90))
+                    .doOnNext(fragment -> {
+                        fullResponse.append(fragment);
+                        if (!sink.isCancelled()) sink.next(fragment);
+                    })
+                    .doOnComplete(() -> {
+                        if (sink.isCancelled()) return;
+                        List<Message> aiMessages = new ArrayList<>();
+                        aiMessages.add(new AssistantMessage(fullResponse.toString()));
+                        chatMemory.add(conversationId, aiMessages);
+                        sink.complete();
+                    })
+                    .doOnError(error -> {
+                        if (!sink.isCancelled()) sink.error(error);
+                    })
+                    .subscribe();
+
+            sink.onCancel(subscription::dispose);
+            sink.onDispose(subscription::dispose);
+        }, FluxSink.OverflowStrategy.BUFFER);
+    }
+
     // 获取参数中的sessionId
     public Long extractSessionId(String sessionId) {
         if (sessionId != null && sessionId.startsWith("session_")) {

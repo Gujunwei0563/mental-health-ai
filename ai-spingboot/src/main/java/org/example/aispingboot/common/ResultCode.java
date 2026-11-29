@@ -26,6 +26,7 @@ public enum ResultCode {
     BUSINESS_ERROR("6000", "业务处理失败"),
     ACCOUNT_SAME("6001", "用户名已存在"),
     USER_NOT_EXIST("6002", "用户不存在"),
+    GUEST_QUOTA_EXCEEDED("6003", "今日免费体验次数已用完，请登录继续使用"),
 
     // token相关错误
     TOKEN_INVALID("A0230", "token无效"),

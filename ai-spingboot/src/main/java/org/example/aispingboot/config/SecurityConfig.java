@@ -30,7 +30,10 @@ public class SecurityConfig {
             "/api/user/add",
             "/api/auth/refresh",
             "/api/psychological-chat/hot-questions",
-            "/api/psychological-chat/topics"
+            "/api/psychological-chat/topics",
+            // 游客体验：无需登录，按 guestId 每日限额（见 GuestChat controller）
+            "/api/guest/quota",
+            "/api/guest/stream"
     };
 
     public static Boolean isPublicPATH(String requestUri) {

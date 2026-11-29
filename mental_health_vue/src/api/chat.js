@@ -1,6 +1,7 @@
 import { BASE_URL } from '@/config'
 import request, { refreshToken } from './request'
 import { fetchStream } from './sse'
+import { getItem as _getItem, setItem as _setItem } from '@/utils/storage'
 
 /* ---------------------------- 会话管理（后端：/psychological-chat） ---------------------------- */
 
@@ -130,6 +131,70 @@ export function streamCompletion(payload, { onMeta, onDelta, onDone, onError, si
       else onDone?.({ aborted: true })
     } finally {
       outerSignal?.removeEventListener?.('abort', onOuterAbort)
+    }
+  })()
+
+  return {
+    cancel() {
+      controller.abort()
+    },
+  }
+}
+
+/* ---------------------------- 游客对话（无需登录，每日限额） ---------------------------- */
+
+/** 获取/生成游客标识：存 localStorage，同一浏览器每天共用一个额度 */
+export function getGuestId() {
+  let id = _getItem('guest-id', '')
+  if (!id) {
+    id = 'g_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12)
+    _setItem('guest-id', id)
+  }
+  return id
+}
+
+/** 查询游客当日剩余次数 */
+export async function fetchGuestQuota() {
+  try {
+    const res = await request.get('/guest/quota', { params: { guestId: getGuestId() }, silent: true })
+    return res
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 游客流式对话：不建会话、不落库，直接调用 /api/guest/stream。
+ * 事件与登录用户一致（message / done / error），done 额外带 guestRemaining。
+ */
+export function guestStreamCompletion(payload, { onDelta, onDone, onError, signal } = {}) {
+  const controller = new AbortController()
+  const onOuterAbort = () => controller.abort()
+  signal?.addEventListener?.('abort', onOuterAbort)
+
+  ;(async () => {
+    try {
+      await fetchStream(
+        `${BASE_URL}/guest/stream`,
+        { guestId: getGuestId(), userMessage: payload.userMessage || '', mode: payload.mode },
+        (event, data) => {
+          if (event === 'message') {
+            onDelta?.(data?.data?.content ?? data?.content ?? '')
+          } else if (event === 'done') {
+            onDone?.(data?.data ?? data ?? {})
+          } else if (event === 'error') {
+            const err = new Error(data?.msg || data?.message || '生成失败')
+            err.code = data?.code
+            onError?.(err)
+          }
+        },
+        controller.signal,
+      )
+    } catch (err) {
+      if (err?.name !== 'AbortError') onError?.(err)
+      else onDone?.({ aborted: true })
+    } finally {
+      signal?.removeEventListener?.('abort', onOuterAbort)
     }
   })()
 

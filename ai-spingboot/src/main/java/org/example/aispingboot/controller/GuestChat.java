@@ -1,0 +1,117 @@
+package org.example.aispingboot.controller;
+
+import cn.hutool.json.JSONUtil;
+import jakarta.validation.Valid;
+import lombok.extern.slf4j.Slf4j;
+import org.example.aispingboot.AiService.PsychologicalSupportService;
+import org.example.aispingboot.DTO.command.GuestChatDTO;
+import org.example.aispingboot.common.Result;
+import org.example.aispingboot.common.ResultCode;
+import org.example.aispingboot.service.CacheService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Flux;
+
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 游客 AI 对话：无需登录，按客户端 guestId 每日限额。
+ * 不落数据库、不建会话，仅内存记忆（重启即清空），定位为「先体验后注册」。
+ */
+@Slf4j
+@RestController
+@RequestMapping("/api/guest")
+public class GuestChat {
+
+    /** 游客每日免费体验次数 */
+    private static final int DAILY_QUOTA = 5;
+
+    @Autowired
+    private PsychologicalSupportService psychologicalSupportService;
+
+    @Autowired
+    private CacheService cacheService;
+
+    /**
+     * 查询游客当日剩余次数（前端进入聊天页时调用，用于展示）。
+     */
+    @GetMapping("/quota")
+    public Result<Map<String, Object>> quota(@RequestParam String guestId) {
+        int used = cacheService.getGuestDailyCount(guestId);
+        int remaining = Math.max(0, DAILY_QUOTA - used);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("remaining", remaining);
+        data.put("quota", DAILY_QUOTA);
+        return Result.ok(data);
+    }
+
+    /**
+     * 游客流式对话。额度在首次产生内容时扣减，超限返回 SSE error 事件。
+     */
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Flux<ServerSentEvent<String>> stream(@Valid @RequestBody GuestChatDTO dto) {
+        String guestId = dto.getGuestId();
+
+        // 先检查额度（不扣），超限直接返回 error 事件
+        if (cacheService.getGuestDailyCount(guestId) >= DAILY_QUOTA) {
+            return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
+        }
+
+        // 扣减本次额度（首次内容产生时已通过预检，这里直接扣）
+        int used = cacheService.incrGuestDailyCount(guestId);
+        if (used > DAILY_QUOTA) {
+            return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
+        }
+        int remaining = Math.max(0, DAILY_QUOTA - used);
+        log.info("游客对话 guestId={} 当日第{}次，剩余{}次", mask(guestId), used, remaining);
+
+        return psychologicalSupportService.streamGuestChat(guestId, dto.getUserMessage(), dto.getMode())
+                .map(fragment -> ServerSentEvent.<String>builder()
+                        .event("message")
+                        .data(JSONUtil.toJsonStr(Result.ok(Map.of("content", fragment, "type", "normal"))))
+                        .build())
+                .concatWith(Flux.defer(() -> {
+                    Map<String, Object> done = new LinkedHashMap<>();
+                    done.put("guestRemaining", remaining);
+                    done.put("emotion", "neutral");
+                    done.put("riskLevel", "low");
+                    done.put("suggestions", java.util.List.of());
+                    done.put("references", java.util.List.of());
+                    done.put("usage", Map.of("totalTokens", 0));
+                    return Flux.just(ServerSentEvent.<String>builder()
+                            .event("done")
+                            .data(JSONUtil.toJsonStr(Result.ok(done)))
+                            .build());
+                }))
+                .onErrorResume(error -> {
+                    log.error("游客流式对话失败 guestId={}", mask(guestId), error);
+                    return Flux.just(ServerSentEvent.<String>builder()
+                            .event("error")
+                            .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR.getCode(),
+                                    ResultCode.SYSTEM_ERROR.getMsg(), "AI 服务暂时不可用，请稍后再试")))
+                            .build());
+                })
+                .delayElements(Duration.ofMillis(50));
+    }
+
+    private ServerSentEvent<String> errorEvent(ResultCode code) {
+        return ServerSentEvent.<String>builder()
+                .event("error")
+                .data(JSONUtil.toJsonStr(Result.error(code.getCode(), code.getMsg(), null)))
+                .build();
+    }
+
+    private static String mask(String guestId) {
+        if (guestId == null || guestId.length() <= 8) return guestId;
+        return guestId.substring(0, 8) + "***";
+    }
+}

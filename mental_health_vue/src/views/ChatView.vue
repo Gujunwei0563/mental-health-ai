@@ -22,8 +22,12 @@ const welcome = computed(() => route.query.q || '')
 const title = computed(() => chat.activeSession?.title || '新的对话')
 
 onMounted(async () => {
-  // 游客没有会话数据，只加载公开的热门问题与话题
-  if (!isGuest()) await chat.loadSessions()
+  // 游客没有会话数据，只加载公开的热门问题与话题 + 查询当日剩余体验次数
+  if (isGuest()) {
+    await chat.initGuestQuota()
+  } else {
+    await chat.loadSessions()
+  }
   await chat.loadSidebarData()
   if (!isGuest() && chat.activeId) await chat.openSession(chat.activeId)
   if (welcome.value) chat.send(welcome.value)
@@ -57,10 +61,14 @@ function openCrisis() {
             <span v-if="chat.streaming" class="chat__live">
               <i></i>正在输出…
             </span>
+            <span v-if="isGuest()" class="chat__guest-quota">
+              今日免费体验剩余 <b>{{ chat.guestRemaining ?? '…' }}</b> 次
+              <el-button link type="primary" size="small" @click="$router.push('/login')">登录解锁无限对话</el-button>
+            </span>
           </p>
         </div>
         <div class="chat__head-actions">
-          <el-button size="small" text @click="chat.newSession()">
+          <el-button v-if="!isGuest()" size="small" text @click="chat.newSession()">
             <el-icon><CirclePlus /></el-icon>新建
           </el-button>
           <el-button size="small" text @click="showInsight = !showInsight">
@@ -190,6 +198,21 @@ function openCrisis() {
       display: flex;
       flex: none;
       gap: 2px;
+    }
+  }
+
+  &__guest-quota {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: $radius-full;
+    background: rgba($color-primary, 0.08);
+    color: $text-secondary;
+
+    b {
+      color: $color-primary;
+      font-weight: 600;
     }
   }
 
