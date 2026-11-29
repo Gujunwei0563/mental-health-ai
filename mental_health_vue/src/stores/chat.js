@@ -156,6 +156,10 @@ export const useChatStore = defineStore('chat', {
       this.messages.push(userMsg, draft)
       this.error = ''
       this.streaming = true
+      // 每次发送生成唯一 runId，回调收尾时校验，防止 stop 后旧流回调干扰新流
+      this._streamRunId = (this._streamRunId || 0) + 1
+      const runId = this._streamRunId
+      const isCurrent = () => this._streamRunId === runId
       onAppend?.()
 
       const history = this.messages
@@ -188,16 +192,21 @@ export const useChatStore = defineStore('chat', {
             if (userMessage?.id) userMsg.id = userMessage.id
           },
           onDelta: (chunk) => {
+            if (!isCurrent()) return
             const hit = target()
             if (hit) hit.content += chunk
           },
           onDone: (meta = {}) => {
+            if (!isCurrent()) return
             const hit = target()
             if (hit) {
               hit.pending = false
               // 用后端回填的真实 id 替换临时 id，否则点赞/点踩/删除会把 tmp-xxx 当 Long 传给后端导致 500
               if (meta.messageId) {
-                userMsg.id = String(meta.userMessageId || userMsg.id)
+                // 回填的用户消息 id 若与已有消息重复（后端取错消息时）则不覆盖，避免 :key 冲突
+                const incomingUserId = String(meta.userMessageId || '')
+                const dup = incomingUserId && this.messages.some((m) => m !== userMsg && String(m.id) === incomingUserId)
+                if (!dup && incomingUserId) userMsg.id = incomingUserId
                 hit.id = String(meta.messageId)
                 draft.id = hit.id
               }
@@ -223,6 +232,7 @@ export const useChatStore = defineStore('chat', {
             if (meta.aborted) this.saveAborted()
           },
           onError: (err) => {
+            if (!isCurrent()) return
             const hit = target()
             const quotaHit = err?.code === '6003'
             if (hit) {
@@ -251,7 +261,6 @@ export const useChatStore = defineStore('chat', {
           {
             sessionId: this.activeId || undefined,
             mode: this.mode,
-            deepThink: this.deepThink,
             messages: history,
           },
           handlers,
@@ -265,11 +274,19 @@ export const useChatStore = defineStore('chat', {
       if (res?.remaining != null) this.guestRemaining = res.remaining
     },
 
-    /** 中断生成：保留已输出的部分 */
+    /** 中断生成：保留已输出的部分；使 runId 失效以忽略旧流的异步回调 */
     stop() {
+      this._streamRunId = (this._streamRunId || 0) + 1
       this.streamController?.cancel?.()
       this.streamController = null
       this.streaming = false
+      // 旧流的 onDone 会被 isCurrent 忽略，这里直接收尾当前草稿
+      const last = this.messages.at(-1)
+      if (last?.role === 'assistant' && last.pending) {
+        last.pending = false
+        last.aborted = true
+        if (!last.content) last.content = '（已停止生成）'
+      }
     },
 
     async saveAborted() {
@@ -300,17 +317,27 @@ export const useChatStore = defineStore('chat', {
     },
 
     async feedback(messageId, type) {
+      // 临时 id（游客/失败消息）不能传给后端
+      if (String(messageId).startsWith('tmp-')) return
       const hit = this.messages.find((m) => m.id === messageId)
-      const next = hit?.feedback === type ? null : type
+      const prev = hit?.feedback
+      const next = prev === type ? null : type
       if (hit) hit.feedback = next
-      await chatApi.feedbackMessage(messageId, {
-        messageId,
-        feedback: next,
-        sessionId: this.activeId,
-      })
+      try {
+        await chatApi.feedbackMessage(messageId, {
+          messageId,
+          feedback: next,
+          sessionId: this.activeId,
+        })
+      } catch (e) {
+        // 乐观更新失败时回滚，避免 UI 显示已点赞但后端未记录
+        if (hit) hit.feedback = prev
+        throw e
+      }
     },
 
     async removeMessage(messageId) {
+      if (String(messageId).startsWith('tmp-')) return
       await chatApi.deleteMessage(messageId)
       this.messages = this.messages.filter((m) => m.id !== messageId)
     },

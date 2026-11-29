@@ -30,10 +30,12 @@ const toc = computed(() => {
 })
 
 function injectIds() {
-  // 给渲染出的标题补上锚点 id，配合 TOC 使用
+  // 给渲染出的标题补锚点 id，配合 TOC 使用。
+  // markdown 渲染规则：#→h2、##→h3、###→h4；TOC 只匹配 ##/###（即 h3/h4），
+  // 所以这里必须选 h3, h4 才能与 TOC 的 sec-0/1/2 顺序严格对应（原先选 h2/h3 导致错位）。
   const root = document.getElementById('article-body')
   if (!root) return
-  root.querySelectorAll('h2, h3').forEach((el, i) => {
+  root.querySelectorAll('h3, h4').forEach((el, i) => {
     el.id = `sec-${i}`
   })
 }

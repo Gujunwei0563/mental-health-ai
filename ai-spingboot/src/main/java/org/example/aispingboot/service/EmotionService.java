@@ -75,8 +75,22 @@ public class EmotionService {
             checkin.setScore(dto.getScore());
             checkin.setTags(tagsJson);
             checkin.setNote(dto.getNote());
-            emotionCheckinMapper.insert(checkin);
-            saved = checkin;
+            try {
+                emotionCheckinMapper.insert(checkin);
+                saved = checkin;
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 并发双击：另一个请求已插入当天记录，唯一键 uk_user_date 冲突，改为更新该记录
+                EmotionCheckin concurrent = emotionCheckinMapper.selectOne(new LambdaQueryWrapper<EmotionCheckin>()
+                        .eq(EmotionCheckin::getUserId, userId)
+                        .eq(EmotionCheckin::getCheckinDate, checkinDate));
+                if (concurrent == null) throw e;
+                concurrent.setMood(dto.getMood());
+                concurrent.setScore(dto.getScore());
+                concurrent.setTags(tagsJson);
+                concurrent.setNote(dto.getNote());
+                emotionCheckinMapper.updateById(concurrent);
+                saved = concurrent;
+            }
         }
         return toRecordMap(saved);
     }

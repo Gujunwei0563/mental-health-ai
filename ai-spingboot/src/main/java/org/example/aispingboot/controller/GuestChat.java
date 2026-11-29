@@ -41,12 +41,23 @@ public class GuestChat {
     @Autowired
     private CacheService cacheService;
 
+    @jakarta.annotation.Resource
+    private jakarta.servlet.http.HttpServletRequest httpRequest;
+
+    /** 复合限流键：guestId + 客户端 IP，防止客户端随意更换 guestId 绕过每日限额 */
+    private String rateKey(String guestId) {
+        String ip = httpRequest.getHeader("X-Forwarded-For");
+        if (ip == null || ip.isBlank()) ip = httpRequest.getRemoteAddr();
+        else ip = ip.split(",")[0].trim();
+        return guestId + "|" + ip;
+    }
+
     /**
      * 查询游客当日剩余次数（前端进入聊天页时调用，用于展示）。
      */
     @GetMapping("/quota")
     public Result<Map<String, Object>> quota(@RequestParam String guestId) {
-        int used = cacheService.getGuestDailyCount(guestId);
+        int used = cacheService.getGuestDailyCount(rateKey(guestId));
         int remaining = Math.max(0, DAILY_QUOTA - used);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("remaining", remaining);
@@ -61,13 +72,14 @@ public class GuestChat {
     public Flux<ServerSentEvent<String>> stream(@Valid @RequestBody GuestChatDTO dto) {
         String guestId = dto.getGuestId();
 
+        String rateKey = rateKey(guestId);
         // 先检查额度（不扣），超限直接返回 error 事件
-        if (cacheService.getGuestDailyCount(guestId) >= DAILY_QUOTA) {
+        if (cacheService.getGuestDailyCount(rateKey) >= DAILY_QUOTA) {
             return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
         }
 
         // 扣减本次额度（首次内容产生时已通过预检，这里直接扣）
-        int used = cacheService.incrGuestDailyCount(guestId);
+        int used = cacheService.incrGuestDailyCount(rateKey);
         if (used > DAILY_QUOTA) {
             return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
         }
@@ -94,6 +106,8 @@ public class GuestChat {
                 }))
                 .onErrorResume(error -> {
                     log.error("游客流式对话失败 guestId={}", mask(guestId), error);
+                    // AI 失败时退还本次扣除的额度，避免用户因服务端故障白白损失次数
+                    cacheService.decrementGuestDailyCount(rateKey);
                     return Flux.just(ServerSentEvent.<String>builder()
                             .event("error")
                             .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR.getCode(),

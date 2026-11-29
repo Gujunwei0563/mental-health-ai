@@ -61,12 +61,6 @@ function openCrisis() {
         </button>
       </div>
       <div class="composer__extra">
-        <el-tooltip content="开启后回复更详尽、包含更多练习步骤" placement="top">
-          <span class="switch">
-            <span class="switch__label">深度思考</span>
-            <el-switch v-model="chat.deepThink" size="small" />
-          </span>
-        </el-tooltip>
         <el-button size="small" text type="danger" @click="openCrisis">
           <el-icon><FirstAidKit /></el-icon>我需要紧急帮助
         </el-button>

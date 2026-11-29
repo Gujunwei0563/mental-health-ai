@@ -115,6 +115,8 @@ async function saveProfile() {
 /** 单独切换默认对话风格，不经过编辑弹窗 */
 async function saveDefaultMode(value) {
   await user.updateProfile({ consultationMode: value })
+  // 同步到聊天 store，否则"默认风格"只对后端生效、当前浏览器对话仍用旧值
+  if (value) chat.setMode(value)
   ElMessage.success('已更新默认对话风格')
 }
 

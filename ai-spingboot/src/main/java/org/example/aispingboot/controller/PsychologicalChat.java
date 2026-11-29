@@ -131,7 +131,8 @@ public class PsychologicalChat {
                     try {
                         var list = consultationMessageService.listMessagesBySession(dbSessionId);
                         for (var m : list) {
-                            if (m.getSenderType() != null && m.getSenderType() == 1 && lastUserId == null) lastUserId = m.getId();
+                            // list 按 createdAt 升序：两条都取最后一条，回填的是本轮刚产生的消息
+                            if (m.getSenderType() != null && m.getSenderType() == 1) lastUserId = m.getId();
                             if (m.getSenderType() != null && m.getSenderType() == 2) lastAiId = m.getId();
                         }
                     } catch (Exception e) {

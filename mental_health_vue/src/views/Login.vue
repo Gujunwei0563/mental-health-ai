@@ -45,6 +45,8 @@ const highlights = [
 ]
 
 async function submit() {
+  // 防止 Enter 键同时触发 input keyup 与表单 submit 造成重复请求
+  if (loading.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   if (!form.agreed) return ElMessage.warning('请先阅读并同意用户协议与隐私政策')
@@ -64,7 +66,11 @@ async function submit() {
 function enterAsGuest() {
   user.enterGuest()
   ElMessage.info('已进入体验模式，对话、打卡与测评记录不会被保存')
-  router.replace(route.query.redirect || '/chat')
+  // 若来源是需登录的页面（如 /profile、/emotion），游客进去会被守卫再次弹回登录页形成死循环，
+  // 统一改为回 /chat；其余 redirect 正常跟随
+  const target = route.query.redirect
+  const safe = typeof target === 'string' && target.startsWith('/') && !target.startsWith('/profile') && !target.startsWith('/emotion')
+  router.replace(safe ? target : '/chat')
 }
 
 function notice(msg) {
@@ -150,7 +156,6 @@ function openCrisis() {
               placeholder="至少 6 位"
               show-password
               :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-              @keyup.enter="submit"
             >
               <template #prefix><el-icon><Lock /></el-icon></template>
             </el-input>

@@ -50,7 +50,7 @@ const myths = [
     <el-tabs v-model="activeTab">
       <el-tab-pane label="24 小时热线" name="hotline">
         <ul class="lines">
-          <li v-for="line in CRISIS_HOTLINES" :key="line.phone" class="lines__item">
+          <li v-for="line in CRISIS_HOTLINES" :key="line.label" class="lines__item">
             <div>
               <span class="lines__label">{{ line.label }}</span>
               <span class="lines__tag">免费 · 保密</span>

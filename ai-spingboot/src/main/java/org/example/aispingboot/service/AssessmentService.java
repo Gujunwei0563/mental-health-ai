@@ -4,6 +4,7 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import org.example.aispingboot.DTO.command.AssessmentSubmitCommandDTO;
 import org.example.aispingboot.entity.AssessmentBand;
@@ -19,6 +20,7 @@ import org.example.aispingboot.mapper.AssessmentRecordMapper;
 import org.example.aispingboot.mapper.AssessmentScaleMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -147,7 +149,8 @@ public class AssessmentService {
         return result;
     }
 
-    // 提交作答并评分
+    // 提交作答并评分（记录落库与热度自增需在同一事务，避免不一致）
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(Long userId, Long scaleId, AssessmentSubmitCommandDTO dto) {
         AssessmentScale scale = scaleMapper.selectById(scaleId);
         if (scale == null || scale.getStatus() == null || scale.getStatus() != 1) {
@@ -158,6 +161,16 @@ public class AssessmentService {
         Map<Long, AssessmentQuestion> questionMap = new HashMap<>();
         for (AssessmentQuestion q : questions) {
             questionMap.put(q.getId(), q);
+        }
+
+        // 答案完整性：必须覆盖全部题目且无重复，否则可只提交部分题目骗取偏低分数
+        if (dto.getAnswers() == null || dto.getAnswers().size() != questions.size()) {
+            throw new BusinessException("作答数量与题目数不符，请完成全部题目");
+        }
+        java.util.Set<Long> answeredIds = dto.getAnswers().stream()
+                .map(AssessmentSubmitCommandDTO.Answer::getItemId).collect(Collectors.toSet());
+        if (answeredIds.size() != dto.getAnswers().size() || !answeredIds.containsAll(questionMap.keySet())) {
+            throw new BusinessException("存在重复或遗漏的题目，请检查作答");
         }
 
         int score = 0;
@@ -206,11 +219,10 @@ public class AssessmentService {
         record.setCreatedAt(LocalDateTime.now());
         recordMapper.insert(record);
 
-        // 测评人次 +1
-        AssessmentScale update = new AssessmentScale();
-        update.setId(scaleId);
-        update.setTakeCount((scale.getTakeCount() == null ? 0 : scale.getTakeCount()) + 1);
-        scaleMapper.updateById(update);
+        // 测评人次 +1：原子自增，避免并发提交时读-改-写丢失更新
+        scaleMapper.update(null, new LambdaUpdateWrapper<AssessmentScale>()
+                .eq(AssessmentScale::getId, scaleId)
+                .setSql("take_count = IFNULL(take_count, 0) + 1"));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("score", score);

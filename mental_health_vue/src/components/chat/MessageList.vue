@@ -141,35 +141,38 @@ defineExpose({ scrollToBottom })
               </button>
             </div>
 
-            <!-- 工具条 -->
+            <!-- 工具条：复制对任何消息可用；需要后端的点赞/删除/重新生成仅对已持久化消息显示，
+                 避免把 tmp-xxx 临时 id 传给后端导致 400/500（游客及失败消息均为临时 id） -->
             <div v-if="!msg.pending" class="msg__tools">
-              <el-button text size="small" :title="msg.failed ? '重试' : '重新生成'" @click="chat.regenerate(msg.id)">
-                <el-icon><RefreshRight /></el-icon>
-              </el-button>
               <el-button text size="small" title="复制" @click="copy(msg)">
                 <el-icon><DocumentCopy /></el-icon>
               </el-button>
-              <el-button
-                text
-                size="small"
-                :type="msg.feedback === 'up' ? 'primary' : ''"
-                title="有帮助"
-                @click="chat.feedback(msg.id, 'up')"
-              >
-                <el-icon><Select /></el-icon>
-              </el-button>
-              <el-button
-                text
-                size="small"
-                :type="msg.feedback === 'down' ? 'danger' : ''"
-                title="没有帮助"
-                @click="chat.feedback(msg.id, 'down')"
-              >
-                <el-icon><Close /></el-icon>
-              </el-button>
-              <el-button text size="small" title="删除这条" @click="chat.removeMessage(msg.id)">
-                <el-icon><Delete /></el-icon>
-              </el-button>
+              <template v-if="!String(msg.id).startsWith('tmp-')">
+                <el-button text size="small" title="重新生成" @click="chat.regenerate(msg.id)">
+                  <el-icon><RefreshRight /></el-icon>
+                </el-button>
+                <el-button
+                  text
+                  size="small"
+                  :type="msg.feedback === 'up' ? 'primary' : ''"
+                  title="有帮助"
+                  @click="chat.feedback(msg.id, 'up')"
+                >
+                  <el-icon><Select /></el-icon>
+                </el-button>
+                <el-button
+                  text
+                  size="small"
+                  :type="msg.feedback === 'down' ? 'danger' : ''"
+                  title="没有帮助"
+                  @click="chat.feedback(msg.id, 'down')"
+                >
+                  <el-icon><Close /></el-icon>
+                </el-button>
+                <el-button text size="small" title="删除这条" @click="chat.removeMessage(msg.id)">
+                  <el-icon><Delete /></el-icon>
+                </el-button>
+              </template>
               <span v-if="msg.tokens" class="msg__tokens">{{ msg.tokens }} tokens</span>
             </div>
           </template>

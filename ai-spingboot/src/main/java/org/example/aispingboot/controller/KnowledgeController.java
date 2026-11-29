@@ -29,11 +29,16 @@ public class KnowledgeController {
         return jwt.getClaim("userId").asLong();
     }
 
-    // 游客无 token 时返回 null，供只读接口（文章列表/详情）使用；写接口仍用 currentUserId()
+    // 游客无 token 或 token 无效/过期时返回 null，供只读接口（文章列表/详情）使用；
+    // 公开接口不应因无效 token 抛 500。写接口仍用 currentUserId()。
     private Long currentUserIdOrNull() {
         String token = JwtTokenUtil.getCurrentToken();
         if (token == null || token.isBlank()) return null;
-        return JwtTokenUtil.verifyToken(token).getClaim("userId").asLong();
+        try {
+            return JwtTokenUtil.verifyToken(token).getClaim("userId").asLong();
+        } catch (com.auth0.jwt.exceptions.JWTVerificationException e) {
+            return null;
+        }
     }
 
     // 分类列表

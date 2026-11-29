@@ -41,6 +41,10 @@ public class PsychologicalSupportService {
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
         // 创建数据库会话记录
         ConsultationSession consultationSession = consultationSessionService.createSession(userId, createDTO);
+        // createSession 在用户不存在时返回 null，必须判空，否则下方 getId() 抛 NPE 导致 500
+        if (consultationSession == null) {
+            throw new org.example.aispingboot.exception.BusinessException("用户不存在或已被禁用，请重新登录");
+        }
 
         // 将初始用户消息保存到Message表
         consultationMessageService.saveUserMessage(consultationSession.getId(), createDTO.getInitialMessage(), null);

@@ -117,11 +117,31 @@ public class CacheService {
                 java.time.LocalDate tomorrow = java.time.LocalDate.now().plusDays(1);
                 java.time.LocalDateTime midnight = tomorrow.atStartOfDay();
                 long seconds = java.time.Duration.between(java.time.LocalDateTime.now(), midnight).getSeconds();
-                redisTemplate.expire(key, Duration.ofSeconds(Math.max(seconds, 60)));
+                try {
+                    redisTemplate.expire(key, Duration.ofSeconds(Math.max(seconds, 60)));
+                } catch (DataAccessException e) {
+                    // TTL 设置失败会导致次日无法重置，删除 key 让下次调用重新计数
+                    redisTemplate.delete(key);
+                }
             }
             return count;
         } catch (DataAccessException e) {
             return 0;
+        }
+    }
+
+    /**
+     * 游客当日次数 -1（AI 失败时退还额度），最低为 0。
+     */
+    public void decrementGuestDailyCount(String guestId) {
+        String key = guestDailyKey(guestId);
+        try {
+            Object value = safeGet(key);
+            if (value instanceof Number && ((Number) value).intValue() > 0) {
+                redisTemplate.opsForValue().decrement(key);
+            }
+        } catch (DataAccessException ignored) {
+            // 退还失败不影响主流程
         }
     }
 
