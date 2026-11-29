@@ -150,19 +150,21 @@ public class KnowledgeService {
                 .setSql("read_count = read_count + 1"));
         int viewCount = (article.getReadCount() == null ? 0 : article.getReadCount()) + 1;
 
-        // 浏览历史 upsert
-        KnowledgeViewHistory history = historyMapper.selectOne(new LambdaQueryWrapper<KnowledgeViewHistory>()
-                .eq(KnowledgeViewHistory::getUserId, userId)
-                .eq(KnowledgeViewHistory::getArticleId, articleId));
-        if (history == null) {
-            KnowledgeViewHistory h = new KnowledgeViewHistory();
-            h.setUserId(userId);
-            h.setArticleId(articleId);
-            h.setViewedAt(LocalDateTime.now());
-            historyMapper.insert(h);
-        } else {
-            history.setViewedAt(LocalDateTime.now());
-            historyMapper.updateById(history);
+        // 浏览历史 upsert（游客 userId 为 null 时跳过，避免写入空外键）
+        if (userId != null) {
+            KnowledgeViewHistory history = historyMapper.selectOne(new LambdaQueryWrapper<KnowledgeViewHistory>()
+                    .eq(KnowledgeViewHistory::getUserId, userId)
+                    .eq(KnowledgeViewHistory::getArticleId, articleId));
+            if (history == null) {
+                KnowledgeViewHistory h = new KnowledgeViewHistory();
+                h.setUserId(userId);
+                h.setArticleId(articleId);
+                h.setViewedAt(LocalDateTime.now());
+                historyMapper.insert(h);
+            } else {
+                history.setViewedAt(LocalDateTime.now());
+                historyMapper.updateById(history);
+            }
         }
 
         Map<String, Object> map = buildArticleMaps(List.of(article), userId).get(0);

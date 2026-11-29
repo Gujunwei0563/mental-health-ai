@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
+import { isGuest } from '@/api/request'
 import { APP_NAME, APP_SLOGAN } from '@/config'
 
 const navItems = [
@@ -19,6 +20,11 @@ const app = useAppStore()
 const user = useUserStore()
 const route = useRoute()
 const router = useRouter()
+
+// 游客只能看可浏览内容，隐藏纯个人数据模块（情绪打卡、个人中心）
+const visibleNavItems = computed(() =>
+  isGuest() ? navItems.filter((i) => ['chat', 'assessment', 'knowledge'].includes(i.name)) : navItems,
+)
 
 const activeName = computed(() => {
   const name = route.name
@@ -47,6 +53,7 @@ function handleCommand(command) {
   if (command === 'logout') return logout()
   if (command === 'profile') return router.push('/profile')
   if (command === 'emotion') return router.push('/emotion')
+  if (command === 'login') return router.push('/login')
 }
 </script>
 
@@ -71,7 +78,7 @@ function handleCommand(command) {
 
       <nav class="nav">
         <button
-          v-for="item in navItems"
+          v-for="item in visibleNavItems"
           :key="item.name"
           class="nav__item"
           :class="{ 'is-active': activeName === item.name }"
@@ -131,7 +138,12 @@ function handleCommand(command) {
               <el-icon :size="12"><ArrowDown /></el-icon>
             </div>
             <template #dropdown>
-              <el-dropdown-menu>
+              <el-dropdown-menu v-if="isGuest()">
+                <el-dropdown-item command="login">
+                  <el-icon><User /></el-icon>登录 / 注册
+                </el-dropdown-item>
+              </el-dropdown-menu>
+              <el-dropdown-menu v-else>
                 <el-dropdown-item command="profile">
                   <el-icon><User /></el-icon>个人资料
                 </el-dropdown-item>

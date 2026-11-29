@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { getArticle, toggleFavorite } from '@/api/knowledge'
+import { isGuest } from '@/api/request'
 import { renderMarkdown } from '@/utils/markdown'
 import { formatDate, formatNumber } from '@/utils/format'
 import { useChatStore } from '@/stores/chat'
@@ -58,6 +59,11 @@ function jump(id) {
 }
 
 async function fav() {
+  if (isGuest()) {
+    ElMessage.info('登录后即可收藏文章，先来登录吧～')
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
   const res = await toggleFavorite(art.value.id)
   art.value.favorited = res?.favorited
   ElMessage.success(res?.favorited ? '已加入收藏' : '已取消收藏')

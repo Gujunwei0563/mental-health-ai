@@ -31,6 +31,19 @@ function clearCredentials() {
   removeItem('refresh-token')
 }
 
+/**
+ * 认证失败后的处理：游客身份不硬跳登录（避免点击个人类功能时整页闪退），
+ * 只温和提示；已登录用户仍清理凭据并跳登录页。
+ */
+function handleAuthFailure(msg) {
+  if (isGuest()) {
+    ElMessage.info(msg || '该功能需要登录，登录后即可使用')
+    return
+  }
+  clearCredentials()
+  if (!location.pathname.startsWith('/login')) location.href = '/login'
+}
+
 // 多标签页共享令牌：一个标签续期后，其它标签同步新令牌，避免拿着旧 refresh token
 // 去续期导致 A0230（轮换后旧 token 立即作废），表现为部分用户 AI 对话无响应
 if (typeof window !== 'undefined') {
@@ -111,8 +124,7 @@ request.interceptors.response.use(
     // 令牌类错误（含 refresh 失败返回的 A0230）必须清理凭据并跳登录，
     // 否则前端停留在"有 token 但已失效"的僵死状态，表现为消息发出去却没有任何回复
     if ([ERR.UNAUTHORIZED, ERR.UNAUTHORIZED_401, ERR.TOKEN_INVALID, ERR.TOKEN_EXPIRED, ERR.TOKEN_BLOCKED].includes(code) && !config.skipAuthHandler) {
-      clearCredentials()
-      if (!location.pathname.startsWith('/login')) location.href = '/login'
+      handleAuthFailure()
     }
 
     if (!config.silent) ElMessage.error(messageOf(code, message))
@@ -137,18 +149,13 @@ request.interceptors.response.use(
           return request.request(config)
         })
         .catch(() => {
-          clearCredentials()
-          if (!location.pathname.startsWith('/login')) location.href = '/login'
+          handleAuthFailure('登录已过期，请重新登录')
           return Promise.reject(new ApiError(ERR.TOKEN_EXPIRED, '登录已过期，请重新登录'))
         })
     }
 
     if (status === 401 && !config.skipAuthHandler) {
-      clearCredentials()
-      if (!location.pathname.startsWith('/login')) {
-        ElMessage.error('登录状态已失效，请重新登录')
-        location.href = '/login'
-      }
+      handleAuthFailure('登录状态已失效，请重新登录')
       return Promise.reject(new ApiError(ERR.UNAUTHORIZED, '登录状态已失效'))
     }
 

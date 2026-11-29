@@ -29,6 +29,13 @@ public class KnowledgeController {
         return jwt.getClaim("userId").asLong();
     }
 
+    // 游客无 token 时返回 null，供只读接口（文章列表/详情）使用；写接口仍用 currentUserId()
+    private Long currentUserIdOrNull() {
+        String token = JwtTokenUtil.getCurrentToken();
+        if (token == null || token.isBlank()) return null;
+        return JwtTokenUtil.verifyToken(token).getClaim("userId").asLong();
+    }
+
     // 分类列表
     @GetMapping("/categories")
     public Result<List<Map<String, Object>>> categories() {
@@ -49,14 +56,14 @@ public class KnowledgeController {
                                                 @RequestParam(required = false) String tag,
                                                 @RequestParam(required = false) String keyword,
                                                 @RequestParam(required = false) String sort) {
-        Long userId = currentUserId();
+        Long userId = currentUserIdOrNull();
         return Result.ok(knowledgeService.articles(userId, page, pageSize, category, tag, keyword, sort));
     }
 
-    // 文章详情
+    // 文章详情（游客可读，userId 为 null 时跳过浏览历史埋点）
     @GetMapping("/articles/{id}")
     public Result<Map<String, Object>> article(@PathVariable String id) {
-        Long userId = currentUserId();
+        Long userId = currentUserIdOrNull();
         return Result.ok(knowledgeService.detail(userId, id));
     }
 

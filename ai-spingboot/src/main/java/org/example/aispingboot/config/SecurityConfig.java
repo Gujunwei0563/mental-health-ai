@@ -36,13 +36,39 @@ public class SecurityConfig {
             "/api/guest/stream"
     };
 
+    /**
+     * 游客可浏览的只读接口（GET）。写接口与个人数据（records/trend/stats/favorites/history）
+     * 都不在此列，仍需登录。
+     */
+    private static final String[] GUEST_READ_PATHS = {
+            "/api/assessments/categories",
+            "/api/assessments",
+            "/api/emotions/meta",
+            "/api/knowledge/categories",
+            "/api/knowledge/hot-keywords",
+            "/api/knowledge/articles",
+            "/api/crisis/resources"
+    };
+
+    /** 游客可浏览的详情接口：量表详情为数字 id，文章详情为 UUID */
+    private static final String GUEST_ASSESSMENT_DETAIL = "/api/assessments/\\d+";
+    private static final String GUEST_ARTICLE_DETAIL = "/api/knowledge/articles/[0-9a-fA-F\\-]+";
+
     public static Boolean isPublicPATH(String requestUri) {
         for (String publicPath : PUBLIC_PATHS) {
             if (antPathMatcher.match(publicPath, requestUri)) {
                 return true;
             }
         }
-        return false;
+        // 注意：records 路径需精确排除，不能被子串匹配误放行
+        if (requestUri.startsWith("/api/assessments/records")) return false;
+        if (requestUri.startsWith("/api/knowledge/favorites") || requestUri.startsWith("/api/knowledge/history")) return false;
+        for (String readPath : GUEST_READ_PATHS) {
+            if (antPathMatcher.match(readPath, requestUri)) {
+                return true;
+            }
+        }
+        return requestUri.matches(GUEST_ASSESSMENT_DETAIL) || requestUri.matches(GUEST_ARTICLE_DETAIL);
     }
 
     @Bean
@@ -74,8 +100,8 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 // 配置请求的授权规则
                 .authorizeHttpRequests(auth -> auth
-                        // 公开的路径，无需登录即可访问
-                        .requestMatchers(PUBLIC_PATHS).permitAll()
+                        // 公开路径 + 游客只读接口统一由 isPublicPATH 判断，与 JwtFilter 的 shouldNotFilter 保持一致
+                        .requestMatchers(request -> isPublicPATH(request.getRequestURI())).permitAll()
                         // 其他请求都需要认证
                         .anyRequest().authenticated()
                 )

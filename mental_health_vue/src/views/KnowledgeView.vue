@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 
 import ArticleCard from '@/components/knowledge/ArticleCard.vue'
 import { getHotKeywords, getKnowledgeCategories, listArticles, toggleFavorite } from '@/api/knowledge'
+import { isGuest } from '@/api/request'
 
 const categories = ref([])
 const keywords = ref([])
@@ -53,6 +54,10 @@ function search(kw) {
 }
 
 async function onFavorite(article) {
+  if (isGuest()) {
+    ElMessage.info('登录后即可收藏文章，先来登录吧～')
+    return
+  }
   const res = await toggleFavorite(article.id)
   article.favorited = res?.favorited
   ElMessage.success(article.favorited ? '已加入收藏' : '已取消收藏')

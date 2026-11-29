@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { getCategories, listAssessments, listRecords } from '@/api/assessment'
+import { isGuest } from '@/api/request'
 import { formatNumber } from '@/utils/format'
 import { useChatStore } from '@/stores/chat'
 
@@ -52,7 +53,9 @@ async function loadRecords() {
 
 onMounted(async () => {
   categories.value = [...categories.value, ...(await getCategories())]
-  await Promise.all([load(), loadRecords()])
+  // 游客只看公开量表，跳过个人测评记录（受保护接口，避免无谓 401）
+  await load()
+  if (!isGuest()) await loadRecords()
 })
 
 function pick(code) {

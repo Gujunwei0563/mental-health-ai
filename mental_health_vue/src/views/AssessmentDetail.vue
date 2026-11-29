@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
 import { getAssessment, submitAssessment } from '@/api/assessment'
+import { isGuest } from '@/api/request'
 import { renderMarkdown } from '@/utils/markdown'
 import { useChatStore } from '@/stores/chat'
 
@@ -60,6 +61,11 @@ async function findFirstUnanswered() {
 }
 
 async function submit() {
+  if (isGuest()) {
+    ElMessage.info('登录后即可保存测评结果，先来登录吧～')
+    router.push({ name: 'login', query: { redirect: route.fullPath } })
+    return
+  }
   if (!allDone.value) return findFirstUnanswered()
   submitting.value = true
   try {
