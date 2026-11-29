@@ -767,7 +767,33 @@ ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
 - 给 AI 调用加限流（当前已有登录限速，但无对话频次限制）
 - 监控硅基流动账户余额
 
-### 9.4 其他
+### 9.4 端到端测试与已知修复记录（2026-11-29）
+
+项目新增 `e2e-test.sh`（仓库根目录），覆盖 47 项端到端检查：公开接口、游客限流、注册登录、
+个人数据、情绪打卡、测评全流程、科普收藏、AI 对话（游客+登录）、token 刷新、越权防护、退出登录。
+运行：`bash e2e-test.sh [URL]`（默认打线上域名）。最新结果：**47/47 通过**。
+
+> `mvn test` 现在是纯逻辑单元测试（PromptManage 模式回退、extractSessionId），2/2 通过，
+> 不依赖 DB/Redis/外部 API，任何环境可跑。原 `@SpringBootTest contextLoads` 因本地无数据库必失败，已替换。
+
+本轮全量代码审查后修复的问题（均已部署验证）：
+
+| 类别 | 问题 | 修复 |
+|---|---|---|
+| 后端 | 多轮对话 userMessageId 回填取到会话第一条消息 | 改为取最后一条，与 AI id 一致 |
+| 后端 | startSession 用户不存在时 NPE→500 | createSession 返回 null 时抛 BusinessException |
+| 后端 | 公开接口带无效/过期 token 抛 500 | currentUserIdOrNull 捕获 JWTVerificationException 返回 null |
+| 后端 | 测评提交无事务、takeCount 丢失更新、答案不完整可提交 | 加 @Transactional + 原子自增 + 完整性校验 |
+| 后端 | 游客额度 AI 失败不退还、换 guestId 绕过限额 | 失败退还 + 限流键绑定 IP + TTL 失败自愈 |
+| 后端 | 情绪打卡并发双击唯一键冲突 500 | DuplicateKeyException 时改更新（幂等） |
+| 前端 | 游客/失败消息 tmp id 传给点赞/删除接口 | 临时 id 不显示操作按钮，store 加校验 |
+| 前端 | 乐观更新反馈失败不回滚 | try/catch 回滚 |
+| 前端 | 游客从受保护页点游客体验死循环 | 目标为 auth 页时统一回 /chat |
+| 前端 | 登录 Enter 重复提交 | 移除 keyup.enter + loading 重入保护 |
+| 前端 | 停止生成后旧流回调干扰新流 | runId 机制隔离 |
+| 前端 | 深度思考开关无效、默认风格不同步、TOC 锚点错位、热线重复 key | 均已修复 |
+
+### 9.5 其他
 
 - 情绪分析、风险等级、追问建议等洞察字段目前是结构化默认值，未接真实分析模型。
 - AI 服务依赖硅基流动账户余额。此前出现过 402 `account balance is insufficient`，
