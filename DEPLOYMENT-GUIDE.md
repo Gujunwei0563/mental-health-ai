@@ -8,6 +8,12 @@
 > **关于公网网址**：本文档里的 `*.trycloudflare.com` 地址是临时的，会随隧道重启变化。
 > 任何写死在文档里的地址都只是「编写当时的快照」，实际访问前请按
 > [9.1 节](#91-公网域名不固定新域名是什么) 的命令取当前生效地址。
+>
+> **⚠️ 网络模式已变更（2026-11-29）**：虚拟机网卡已从「桥接 WiFi」改为「NAT + 端口转发」，
+> 以获得与宿主机网络无关的**固定 IP**。后文凡出现 `192.168.1.50` 的地方均为**改造前的历史记录**，
+> 现状请以 [3.2 节](#32-虚拟机目标服务器) 和 [11 节](#11-网络模式变更nat--端口转发) 为准：
+> - 虚拟机 IP：**`10.0.2.15/24`（NAT 固定，永不随 WiFi 变化）**
+> - SSH 连接：**`ssh -p 2222 root@127.0.0.1`（宿主机执行）**
 
 ---
 
@@ -23,6 +29,7 @@
 8. [运维手册](#8-运维手册)
 9. [已知限制与风险](#9-已知限制与风险)
 10. [附录：文件与端口](#10-附录文件与端口)
+11. [网络模式变更：NAT + 端口转发](#11-网络模式变更nat--端口转发)
 
 ---
 
@@ -91,11 +98,11 @@
 | 虚拟机名称 | `yolo` |
 | 系统 | **openEuler 24.03 LTS-SP3** x86_64 |
 | 资源 | 4 GB 内存 / 2 核 / 21 GB 根分区 |
-| 网卡 | 82540EM，桥接 WiFi，混杂模式 AllowAll |
+| 网卡 | 82540EM，**NAT 模式**（2026-11-29 由桥接改为 NAT，见 [11 节](#11-网络模式变更nat--端口转发)） |
 | 网卡名 / MAC | `enp0s3` / `08:00:27:D7:85:39` |
-| IP | `192.168.1.50/24`（静态） |
-| DNS | `192.168.1.1`、`223.5.5.5` |
-| SSH | root / 22 端口 |
+| IP | **`10.0.2.15/24`**（NAT 内置 DHCP，固定，与宿主机 WiFi 无关） |
+| DNS | `223.5.5.5`、`119.29.29.29`（公共 DNS） |
+| SSH | root / 22 端口；宿主机经端口转发 `127.0.0.1:2222` → `10.0.2.15:22` |
 | 防火墙 | firewalld，仅放行 `http`、`ssh` 等 |
 
 ### 3.3 部署后的软件版本
@@ -556,24 +563,27 @@ systemctl status mysqld redis nginx mental-health cloudflared --no-pager
 systemctl restart mental-health
 journalctl -u mental-health -f --no-pager
 
-# 查看当前公网域名（最后一行才是生效的；重启后一定变）
-grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
+# ===== 以下在宿主机执行（NAT 改造后，SSH 走固定地址 127.0.0.1:2222）=====
 
-# 验证该域名现在能不能用（200 才算可用）
-URL=$(grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1)
+# 查看当前公网域名（最后一行才是生效的；虚拟机重启后一定变）
+ssh -p 2222 -o BatchMode=yes root@127.0.0.1 \
+  'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1'
+
+# 取域名 + 验证可用性（200 才算可用）
+URL=$(ssh -p 2222 -o BatchMode=yes root@127.0.0.1 \
+  'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1')
 curl -s -o /dev/null -w "%{http_code}\n" "$URL/"
 
 # 隧道连接是否真的注册了（只看 is-active 不够，可能是 active 但已断）
-grep -i "Registered tunnel connection" /var/log/cloudflared.log | tail -1
+ssh -p 2222 root@127.0.0.1 'grep -i "Registered tunnel connection" /var/log/cloudflared.log | tail -1'
 
-# 隧道断连时：重启并重新取域名
-systemctl restart cloudflared
-sleep 14
-grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -1
+# 隧道断连 / 虚拟机重启后：重启并重新取域名
+ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
+  grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1'
 
 # 隧道日志
-journalctl -u cloudflared -f --no-pager
-tail -50 /var/log/cloudflared.log
+ssh -p 2222 root@127.0.0.1 'tail -50 /var/log/cloudflared.log'
+ssh -p 2222 root@127.0.0.1 'journalctl -u cloudflared -f --no-pager'
 
 # Nginx 配置改动后
 nginx -t && systemctl reload nginx
@@ -671,6 +681,38 @@ grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -
   返回 200 才说明可用
 - 之前收藏、发给别人的旧链接会失效，需要重新发送新地址
 
+#### ⭐ 虚拟机重启后：一键取新域名（NAT 改造后专用）
+
+虚拟机每次重启，cloudflared 会重新建隧道并分配**新域名**。开机后等约 15 秒，
+在**宿主机**执行下面这条命令，直接输出当前生效的新地址并验证可用性：
+
+```bash
+ssh -p 2222 -o BatchMode=yes root@127.0.0.1 \
+  'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1'
+```
+
+输出形如 `https://mentor-recruiting-drinks-inventory.trycloudflare.com`，这就是新域名，
+发给别人即可。若想连域名带验证一起做（输出末尾 `HTTP 200` 才算可用）：
+
+```bash
+URL=$(ssh -p 2222 -o BatchMode=yes root@127.0.0.1 \
+  'grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1')
+echo "新域名: $URL"
+curl -s -o /dev/null -w "验证: HTTP %{http_code}\n" --max-time 15 "$URL/"
+```
+
+**若执行时取不到域名或验证不是 200**，说明隧道还没连上或连接已断，在宿主机执行：
+
+```bash
+# 重启隧道并等待 18 秒，再重新取域名
+ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
+  grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /var/log/cloudflared.log | tail -1'
+```
+
+> 说明：上面的 `-o BatchMode=yes` 用公钥免密连接（已配好，无需输入密码）；
+> `127.0.0.1:2222` 是 NAT 端口转发后的固定 SSH 地址，与宿主机 WiFi 无关。
+> 若公钥免密失效，去掉 `-o BatchMode=yes` 用密码登录即可。
+
 #### 要一个永不变化的地址：两条路
 
 1. **Cloudflare named tunnel（推荐）**：注册 Cloudflare 账号 + 准备一个自有域名，
@@ -749,3 +791,113 @@ grep -oE 'https://[a-z-]+\.trycloudflare\.com' /var/log/cloudflared.log | tail -
 | `ai-spingboot/.env.example` | 环境变量模板（占位值） |
 | `mental_health_vue/deploy/nginx.conf` | Nginx 站点配置 |
 | `ai-spingboot/src/main/resources/application.yml` | 占位符配置，零密钥 |
+
+---
+
+## 11. 网络模式变更：NAT + 端口转发
+
+> 变更日期：2026-11-29　|　原因：宿主机切换 WiFi 后，桥接模式下虚拟机 IP 会随新网段变化，
+> 导致 SSH 断连、DNS 指向失效网关、公网隧道起不来。为彻底摆脱对宿主机网络的依赖，改为 NAT。
+
+### 11.1 改造前后对比
+
+| 项 | 改造前（桥接） | 改造后（NAT + 端口转发） |
+|---|---|---|
+| 网卡模式 | `bridged`（桥接 WiFi） | `nat` |
+| 虚拟机 IP | `192.168.1.50`（静态，随 WiFi 变） | **`10.0.2.15/24`（VirtualBox 内置 DHCP，固定）** |
+| 默认网关 | 宿主机 WiFi 网关 `192.168.1.1` | `10.0.2.2`（VirtualBox 内置） |
+| DNS | 网关 DNS（换网后失效） | `223.5.5.5` + `119.29.29.29`（公共 DNS，与 WiFi 无关） |
+| 宿主机 SSH | `ssh root@192.168.1.50` | **`ssh -p 2222 root@127.0.0.1`** |
+| 宿主机换 WiFi | IP 变、需重配、隧道断 | **完全不受影响，地址永不变化** |
+| 虚拟机上网 | 依赖 WiFi 网关 | NAT 转发，只要宿主机能上网虚拟机就能上 |
+
+### 11.2 改造步骤（宿主机侧）
+
+一次性的操作，改完永久生效：
+
+```bash
+VBOX="C:/Program Files/Oracle/VirtualBox/VBoxManage.exe"
+
+# 1. 优雅关机（等虚拟机完全关闭再继续）
+"$VBOX" controlvm yolo acpipowerbutton
+
+# 2. 改为 NAT 模式
+"$VBOX" modifyvm yolo --nic1 nat
+
+# 3. 配置 SSH 端口转发：宿主机 127.0.0.1:2222 → 虚拟机 10.0.2.15:22
+"$VBOX" modifyvm yolo --natpf1 "ssh,tcp,127.0.0.1,2222,,22"
+
+# 4. 启动
+"$VBOX" startvm yolo --type separate
+```
+
+> **坑**：关机后 VirtualBox 的 session 锁可能要几秒才释放，第 2/3 步若报
+> `The machine is already locked for a session`，循环重试即可。
+
+### 11.3 改造步骤（虚拟机内，一次性）
+
+NAT 网段是 `10.0.2.x`，旧的静态 `192.168.1.50` 不在该网段，必须切回自动获取：
+
+```bash
+nmcli con mod enp0s3 ipv4.method auto
+nmcli con up enp0s3
+ip addr show enp0s3 | grep inet    # 应显示 inet 10.0.2.15/24
+```
+
+DNS 用公共 DNS（不依赖宿主机网关）：
+
+```bash
+nmcli con mod enp0s3 ipv4.dns "223.5.5.5 119.29.29.29" ipv4.ignore-auto-dns yes
+```
+
+> **坑**：`nmcli con mod ... ipv4.addresses""` 这类写法中间**必须有空格**，
+> 否则 shell 会把 `ipv4.addressesipv4.gateway` 粘成一个参数报
+> `value for 'ipv4.addressesipv4.gateway' is missing`。改 method 到 auto 即可，
+> 不必手动清空 addresses（切 auto 后旧静态地址自动失效）。
+
+### 11.4 日常连接（改造后）
+
+```bash
+# SSH / scp 一律走固定地址，与 WiFi 无关
+ssh -p 2222 root@127.0.0.1 'echo OK'
+scp -P 2222 本地文件 root@127.0.0.1:/opt/app/
+
+# 本文档第 5、8 节里所有 scp/ssh 命令，把 root@192.168.1.50
+# 替换为 -P 2222 root@127.0.0.1 即可（scp 用大写 -P，ssh 用小写 -p）
+```
+
+### 11.4.1 FinalShell 图形界面连接（NAT 改造后）
+
+NAT 模式下**不能**用 `10.0.2.15:22` 直连（宿主机访问不到 NAT 内网地址），
+必须连端口转发后的 `127.0.0.1:2222`。新建 SSH 连接填写：
+
+| 字段 | 值 |
+|---|---|
+| 名称 | 任意，如 `yolo-虚拟机` |
+| 主机 | **`127.0.0.1`**（不是 10.0.2.15） |
+| 端口 | **`2222`**（不是 22） |
+| 方法 | 密码 |
+| 用户名 | `root` |
+| 密码 | 见 `D:\JavaProject\code\虚拟机安装记录.txt`（勿外传） |
+| 智能加速 | 不勾（本地连接不需要） |
+| 启用 Exec Channel | 保持默认勾选 |
+
+> 旧连接（主机填 `192.168.1.50` 或 `10.0.2.15`、端口 22）全部作废，改成上表即可。
+> 这样配置后，宿主机换任何 WiFi 都能用同一套参数连接。
+
+### 11.5 改造后验收结果（2026-11-29）
+
+| 检查 | 结果 |
+|---|---|
+| 虚拟机 IP | `10.0.2.15/24` |
+| 外网 | baidu / cloudflare 均 301（正常跳转） |
+| 五个服务 | mysqld / redis / nginx / mental-health / cloudflared 全部 active |
+| 公网隧道 | active，新域名 `https://mentor-recruiting-drinks-inventory.trycloudflare.com` |
+| 公网首页 | HTTP 200（1042 bytes） |
+| 公网封面图 | HTTP 200（phq9 81KB，article1 176KB） |
+| 公网 API | HTTP 401（需认证，属正常） |
+| 封面图数据库 URL | 4 个量表 + 7 篇文章共 11 张，全部已更新为 `/covers/*.jpg` |
+| 数据库备份 | `/opt/app/backup_20261129_1405.sql.gz`（26K） |
+
+> **注意**：公网域名仍会随隧道重启变化（Quick Tunnel 机制），这一点改造前后不变。
+> 固定的是虚拟机内网 IP 和 SSH 地址，不是公网域名。要固定公网域名见 [9.1 节](#91-公网域名不固定新域名是什么)。

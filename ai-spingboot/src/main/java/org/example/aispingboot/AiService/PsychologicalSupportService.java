@@ -58,7 +58,7 @@ public class PsychologicalSupportService {
         );
     }
 
-    public Flux<String> streamPsychologicalChat(Long userId, String sessionId, String userMessage) {
+    public Flux<String> streamPsychologicalChat(Long userId, String sessionId, String userMessage, String mode) {
         // BUFFER 策略避免上游快于下游时直接报错；配合 onCancel 释放上游连接
         return Flux.create(sink -> {
             // sink.next("数据1") // 发布数据
@@ -92,7 +92,7 @@ public class PsychologicalSupportService {
             userMessages.add(new UserMessage(userMessage));
             chatMemory.add(conversationId, userMessages);
             Prompt prompt = new Prompt(List.of(
-                    new SystemMessage(PromptManage.PSYCHOLOGICAL_SUPPORT_SYSTEM_PROMPT)
+                    new SystemMessage(PromptManage.systemPromptFor(mode))
             ));
 
             //用于存储AI完成的响应

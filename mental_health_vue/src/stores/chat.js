@@ -76,6 +76,16 @@ export const useChatStore = defineStore('chat', {
       try {
         const detail = await chatApi.getSession(id)
         this.messages = detail?.messages || []
+      } catch (e) {
+        // 会话不属于当前账号（如同一浏览器换了人登录）时静默重置，避免弹出"操作未完成"
+        if (e?.code === '6000' || e?.code === 'A0301' || e?.code === '401') {
+          this.activeId = ''
+          this.messages = []
+          this.insight = null
+          removeItem('active-session')
+        } else {
+          throw e
+        }
       } finally {
         this.loadingMessages = false
       }
@@ -193,6 +203,12 @@ export const useChatStore = defineStore('chat', {
             const hit = target()
             if (hit) {
               hit.pending = false
+              // 用后端回填的真实 id 替换临时 id，否则点赞/点踩/删除会把 tmp-xxx 当 Long 传给后端导致 500
+              if (meta.messageId) {
+                userMsg.id = String(meta.userMessageId || userMsg.id)
+                hit.id = String(meta.messageId)
+                draft.id = hit.id
+              }
               hit.emotion = meta.emotion || hit.emotion
               hit.riskLevel = meta.riskLevel || 'low'
               hit.suggestions = meta.suggestions || []
@@ -239,10 +255,22 @@ export const useChatStore = defineStore('chat', {
       if (last?.role === 'assistant') last.aborted = true
     },
 
-    /** 重新生成最后一条 AI 回复 */
-    regenerate() {
+    /** 重新生成指定 AI 回复；不传 id 时退回最后一条 */
+    regenerate(messageId) {
       if (this.streaming) return
-      const idx = this.messages.map((m) => m.role).lastIndexOf('user')
+      let idx = this.messages.map((m) => m.role).lastIndexOf('user')
+      if (messageId) {
+        // 找到被点击回复之前最近的一条用户消息，只截断到那一条，保留更早的对话
+        const hit = this.messages.findIndex((m) => m.id === messageId)
+        if (hit > 0) {
+          for (let i = hit - 1; i >= 0; i--) {
+            if (this.messages[i].role === 'user') {
+              idx = i
+              break
+            }
+          }
+        }
+      }
       if (idx === -1) return
       const question = this.messages[idx].content
       this.messages = this.messages.slice(0, idx)

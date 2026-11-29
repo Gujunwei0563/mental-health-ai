@@ -19,9 +19,17 @@ export const useUserStore = defineStore('user', {
   },
   actions: {
     setToken(token) {
+      const prev = this.token
       this.token = token || ''
       if (token) setItem('token', token)
       else removeItem('token')
+      // 账号切换（含同浏览器换人登录）时清理上一账号的本地会话指针，
+      // 否则会拿新的 token 去加载旧账号的 session，后端抛 6000「会话不存在或无权访问」
+      if (prev !== this.token) {
+        removeItem('active-session')
+        removeItem('settings')
+        window.dispatchEvent(new CustomEvent('auth:identity-changed'))
+      }
     },
     setProfile(profile) {
       this.profile = profile

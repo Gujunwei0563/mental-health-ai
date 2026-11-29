@@ -41,6 +41,13 @@ async function logout() {
   ElMessage.success('已退出登录，照顾好自己')
   router.push('/login')
 }
+
+// el-dropdown 的 command 会对每个菜单项触发，必须按值分发，不能把 logout 直接绑在 @command 上
+function handleCommand(command) {
+  if (command === 'logout') return logout()
+  if (command === 'profile') return router.push('/profile')
+  if (command === 'emotion') return router.push('/emotion')
+}
 </script>
 
 <template>
@@ -115,7 +122,7 @@ async function logout() {
             <el-icon><Phone /></el-icon>
             <span class="hide-sm">求助热线</span>
           </el-button>
-          <el-dropdown trigger="click" @command="logout">
+          <el-dropdown trigger="click" @command="handleCommand">
             <div class="user">
               <el-avatar :size="30" :src="user.avatar">
                 {{ user.nickname.slice(0, 1) }}
@@ -125,10 +132,10 @@ async function logout() {
             </div>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="router.push('/profile')">
+                <el-dropdown-item command="profile">
                   <el-icon><User /></el-icon>个人资料
                 </el-dropdown-item>
-                <el-dropdown-item @click="router.push('/emotion')">
+                <el-dropdown-item command="emotion">
                   <el-icon><Sunny /></el-icon>今日打卡
                 </el-dropdown-item>
                 <el-dropdown-item divided command="logout">

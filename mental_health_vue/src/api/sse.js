@@ -43,21 +43,51 @@ export function createSSEParser(onEvent) {
  * @param {(event:string, data:any)=>void} onEvent 事件回调
  * @param {AbortSignal} signal 取消信号
  */
-export async function fetchStream(url, body, onEvent, signal) {
-  const token = getItem('token')
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify(body),
-    signal,
-  })
+export async function fetchStream(url, body, onEvent, signal, options = {}) {
+  const { retryOnUnauthorized = true } = options
+
+  const doFetch = async () => {
+    const token = getItem('token')
+    return fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal,
+    })
+  }
+
+  let res = await doFetch()
+
+  // fetch 不经过 axios 拦截器：令牌过期时必须自己续期并重放一次，
+  // 否则老用户的 AI 对话会直接 401 失败（表现为"发了消息没有回复"）
+  if (res.status === 401 && retryOnUnauthorized) {
+    const refreshed = await options.refreshToken?.()
+    if (refreshed) {
+      res = await doFetch()
+    } else {
+      // 续期失败：清理凭据并跳登录，避免停留在"有 token 但全失效"的僵死态
+      options.onAuthFailed?.()
+      const err = new Error('登录已过期，请重新登录')
+      err.status = 401
+      throw err
+    }
+  }
 
   if (!res.ok || !res.body) {
-    throw new Error(`流式接口异常：${res.status}`)
+    let detail = ''
+    try {
+      const payload = await res.json()
+      detail = payload?.msg || payload?.message || ''
+    } catch {
+      /* 非 JSON 响应忽略 */
+    }
+    const err = new Error(detail || `流式接口异常：${res.status}`)
+    err.status = res.status
+    throw err
   }
 
   const reader = res.body.getReader()

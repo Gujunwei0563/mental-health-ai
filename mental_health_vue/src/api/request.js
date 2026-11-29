@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
-import { BASE_URL } from '@/config'
+import { BASE_URL, STORAGE_PREFIX } from '@/config'
 import { getItem, removeItem, setItem } from '@/utils/storage'
 import { ERR, messageOf } from './error-code'
 
@@ -27,6 +27,24 @@ export const isGuest = () => getItem('guest-mode', false)
 function clearCredentials() {
   removeItem('token')
   removeItem('refresh-token')
+}
+
+// 多标签页共享令牌：一个标签续期后，其它标签同步新令牌，避免拿着旧 refresh token
+// 去续期导致 A0230（轮换后旧 token 立即作废），表现为部分用户 AI 对话无响应
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (!e.key || !e.key.startsWith(STORAGE_PREFIX)) return
+    const key = e.key.slice(STORAGE_PREFIX.length)
+    if ((key === 'token' || key === 'refresh-token') && e.newValue === null) {
+      clearCredentials()
+      return
+    }
+    // 其它标签续期成功后，localStorage 已是新值；这里清除本模块可能缓存的旧令牌引用，
+    // 后续 getItem 会读到新值，避免拿旧 refresh token 去续期导致 A0230
+    if (key === 'token' || key === 'refresh-token') {
+      refreshing = null
+    }
+  })
 }
 
 request.interceptors.request.use(
@@ -64,6 +82,9 @@ function refreshToken() {
   return refreshing
 }
 
+/** 供原生 fetch（SSE）复用同一套续期逻辑，避免各写一份造成 refresh token 竞态 */
+export { refreshToken }
+
 request.interceptors.response.use(
   async (response) => {
     const body = response.data
@@ -85,7 +106,9 @@ request.interceptors.response.use(
       }
     }
 
-    if (code === ERR.UNAUTHORIZED && !config.skipAuthHandler) {
+    // 令牌类错误（含 refresh 失败返回的 A0230）必须清理凭据并跳登录，
+    // 否则前端停留在"有 token 但已失效"的僵死状态，表现为消息发出去却没有任何回复
+    if ([ERR.UNAUTHORIZED, ERR.UNAUTHORIZED_401, ERR.TOKEN_INVALID, ERR.TOKEN_EXPIRED, ERR.TOKEN_BLOCKED].includes(code) && !config.skipAuthHandler) {
       clearCredentials()
       if (!location.pathname.startsWith('/login')) location.href = '/login'
     }
@@ -127,9 +150,12 @@ request.interceptors.response.use(
       return Promise.reject(new ApiError(ERR.UNAUTHORIZED, '登录状态已失效'))
     }
 
-    const msg = status ? `服务异常（${status}）` : '网络异常，请检查网络连接'
+    // 保留后端返回的业务码与文案，否则按 err.code 做判断的业务逻辑永远失配
+    const backendMsg = error?.response?.data?.msg || error?.response?.data?.message
+    const backendCode = error?.response?.data?.code
+    const msg = backendMsg || (status ? `服务异常（${status}）` : '网络异常，请检查网络连接')
     ElMessage.error(msg)
-    return Promise.reject(new ApiError(ERR.NETWORK, msg))
+    return Promise.reject(new ApiError(backendCode || ERR.NETWORK, msg, error?.response?.data))
   },
 )
 

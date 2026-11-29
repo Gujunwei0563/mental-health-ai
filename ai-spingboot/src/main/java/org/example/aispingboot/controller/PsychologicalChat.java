@@ -117,24 +117,39 @@ public class PsychologicalChat {
         }
 
         // 开始流式对话
-        return psychologicalSupportService.streamPsychologicalChat(userId, streamDTO.getSessionId(), streamDTO.getUserMessage())
+        return psychologicalSupportService.streamPsychologicalChat(userId, streamDTO.getSessionId(), streamDTO.getUserMessage(), streamDTO.getMode())
                 .map(Fragment -> {
                     return ServerSentEvent.<String>builder()
                             .event("message")
                             .data(JSONUtil.toJsonStr(Result.ok(Map.of("content", Fragment, "type", "normal"))))
                             .build();
                 })
-                .concatWith(Flux.just(ServerSentEvent.<String>builder()
-                        .event("done")
-                        .data(JSONUtil.toJsonStr(Result.ok(Map.of(
-                                "emotion", "neutral",
-                                "riskLevel", "low",
-                                "suggestions", List.of(),
-                                "references", List.of(),
-                                "usage", Map.of("totalTokens", 0)
-                        ))))
-                        .build()
-                ))
+                .concatWith(Flux.defer(() -> {
+                    // 流结束时才查询：此时 AI 回复已入库，回填真实 messageId 供点赞/点踩/删除使用
+                    Long lastUserId = null;
+                    Long lastAiId = null;
+                    try {
+                        var list = consultationMessageService.listMessagesBySession(dbSessionId);
+                        for (var m : list) {
+                            if (m.getSenderType() != null && m.getSenderType() == 1 && lastUserId == null) lastUserId = m.getId();
+                            if (m.getSenderType() != null && m.getSenderType() == 2) lastAiId = m.getId();
+                        }
+                    } catch (Exception e) {
+                        log.warn("回填 messageId 失败 sessionId={}", dbSessionId, e);
+                    }
+                    Map<String, Object> done = new java.util.LinkedHashMap<>();
+                    done.put("emotion", "neutral");
+                    done.put("riskLevel", "low");
+                    done.put("suggestions", List.of());
+                    done.put("references", List.of());
+                    done.put("usage", Map.of("totalTokens", 0));
+                    if (lastUserId != null) done.put("userMessageId", lastUserId);
+                    if (lastAiId != null) done.put("messageId", lastAiId);
+                    return Flux.just(ServerSentEvent.<String>builder()
+                            .event("done")
+                            .data(JSONUtil.toJsonStr(Result.ok(done)))
+                            .build());
+                }))
                 .onErrorResume(error -> {
                     log.error("流式对话失败", error);
                     return Flux.just(ServerSentEvent.<String>builder()
@@ -143,6 +158,8 @@ public class PsychologicalChat {
                                     ResultCode.SYSTEM_ERROR.getMsg(), "AI 服务暂时不可用，请稍后再试")))
                             .build());
                 })
+                // error 事件后必须显式结束流，否则客户端会一直等待 done 直到超时
+                .doFinally(signal -> log.debug("流式对话结束 signal={}", signal))
                 .delayElements(Duration.ofMillis(50)); // 添加延迟确保流式数据的体验
     }
 

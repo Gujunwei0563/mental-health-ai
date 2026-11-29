@@ -1,5 +1,5 @@
 import { BASE_URL } from '@/config'
-import request from './request'
+import request, { refreshToken } from './request'
 import { fetchStream } from './sse'
 
 /* ---------------------------- 会话管理（后端：/psychological-chat） ---------------------------- */
@@ -103,7 +103,7 @@ export function streamCompletion(payload, { onMeta, onDelta, onDone, onError, si
 
       await fetchStream(
         `${BASE_URL}/psychological-chat/stream`,
-        { sessionId, userMessage },
+        { sessionId, userMessage, mode: payload.mode },
         (event, data) => {
           if (event === 'message') {
             // data 为后端 Result 包装：{ code, msg, data: { content, type } }
@@ -116,6 +116,14 @@ export function streamCompletion(payload, { onMeta, onDelta, onDone, onError, si
           }
         },
         controller.signal,
+        {
+          refreshToken,
+          onAuthFailed: () => {
+            localStorage.removeItem('xq-token')
+            localStorage.removeItem('xq-refresh-token')
+            if (!location.pathname.startsWith('/login')) location.href = '/login'
+          },
+        },
       )
     } catch (err) {
       if (err?.name !== 'AbortError') onError?.(err)

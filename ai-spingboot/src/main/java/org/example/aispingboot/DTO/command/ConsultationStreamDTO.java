@@ -12,4 +12,7 @@ public class ConsultationStreamDTO {
     @NotBlank(message = "初始消息不能为空")
     @Size(max = 2000, message = "初始消息长度不能超过2000个字符")
     private String userMessage;
+
+    /** 对话模式：supportive / guide / cbt，空值回退默认 */
+    private String mode;
 }

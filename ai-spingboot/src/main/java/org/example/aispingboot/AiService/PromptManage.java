@@ -29,4 +29,21 @@ public class PromptManage {
                     "- 可以适当使用表情符号增加亲和力\n" +
                     "- 结合大学生的生活场景给出建议\n" +
                     "\n重要：请全程使用简体中文(Chinese)进行温暖的交流和回复。";
+
+    /**
+     * 按对话模式返回系统提示词。mode 为空或未知时回退到默认倾听陪伴模式。
+     */
+    public static String systemPromptFor(String mode) {
+        if ("guide".equals(mode)) {
+            return PSYCHOLOGICAL_SUPPORT_SYSTEM_PROMPT
+                    + "\n\n【本次模式：引导探索】优先用开放式提问帮助用户把困扰拆解成可理解的线索，"
+                    + "先不急着给建议；每次回复最多问 1-2 个问题，引导用户自己找到答案。";
+        }
+        if ("cbt".equals(mode)) {
+            return PSYCHOLOGICAL_SUPPORT_SYSTEM_PROMPT
+                    + "\n\n【本次模式：CBT 练习】帮助用户识别自动负性想法，温和地做认知重评；"
+                    + "可给出具体可执行的练习（如证据检验、行为实验、情绪记录），步骤清晰、可操作。";
+        }
+        return PSYCHOLOGICAL_SUPPORT_SYSTEM_PROMPT;
+    }
 }

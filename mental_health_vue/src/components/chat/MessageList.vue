@@ -143,7 +143,7 @@ defineExpose({ scrollToBottom })
 
             <!-- 工具条 -->
             <div v-if="!msg.pending" class="msg__tools">
-              <el-button text size="small" :title="msg.failed ? '重试' : '重新生成'" @click="chat.regenerate()">
+              <el-button text size="small" :title="msg.failed ? '重试' : '重新生成'" @click="chat.regenerate(msg.id)">
                 <el-icon><RefreshRight /></el-icon>
               </el-button>
               <el-button text size="small" title="复制" @click="copy(msg)">

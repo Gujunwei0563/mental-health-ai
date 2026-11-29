@@ -18,7 +18,12 @@ const stats = ref({})
 const monthList = ref([])
 const saving = ref(false)
 
-const today = new Date().toISOString().slice(0, 10)
+// 用本地日历日期，避免 UTC 时区导致 00:00-08:00 打卡记到前一天
+const today = (() => {
+  const d = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+})()
 const month = ref(today.slice(0, 7))
 
 const form = reactive({ mood: '', score: 3, tags: [], note: '' })

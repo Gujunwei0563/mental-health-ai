@@ -255,6 +255,7 @@ onMounted(async () => {
                 step="00:30"
                 end="23:30"
                 class="row__time"
+                @change="saveSettings"
               />
               <el-switch v-model="settings.reminderEnabled" @change="saveSettings" />
             </div>

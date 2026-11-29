@@ -27,6 +27,16 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
+        // SSE 流式接口必须关闭代理缓冲，否则 AI 回复会卡住到超时才一次性出现
+        // （生产环境在 nginx.conf 里用 proxy_buffering off 实现同样效果）
+        configure: (proxy) => {
+          proxy.on('proxyRes', (proxyRes) => {
+            if ((proxyRes.headers['content-type'] || '').includes('text/event-stream')) {
+              proxyRes.headers['cache-control'] = 'no-cache, no-transform'
+              proxyRes.headers['x-accel-buffering'] = 'no'
+            }
+          })
+        },
         // 后端如果不带 /api 前缀，可打开下面一行
         // rewrite: (path) => path.replace(/^\/api/, ''),
       },
