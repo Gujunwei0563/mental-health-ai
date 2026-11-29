@@ -740,6 +740,22 @@ ssh -p 2222 root@127.0.0.1 'systemctl restart cloudflared; sleep 18; \
 | 回归安全 | 登录用户仍走原 `/api/psychological-chat/*` 链路，不受游客限额影响（已实测 messageId 正常回填） |
 | Redis 故障 | 降级放行（不阻断游客），限额在 Redis 恢复前失效 |
 
+游客除 AI 外**还能浏览**以下内容（只读，无需登录）：
+
+| 模块 | 游客可见 | 需登录 |
+|---|---|---|
+| AI 对话 | ✅（每日 5 次） | 无限次数 |
+| 心理测评 | 量表列表、详情、作答 | 提交并保存结果、我的测评记录 |
+| 知识科普 | 分类、关键词、文章列表、详情 | 收藏、历史 |
+| 情绪打卡 | ❌（隐藏入口） | 全部 |
+| 个人中心 | ❌（隐藏入口） | 全部 |
+| 求助热线 | ✅ | — |
+
+**实现要点**（2026-11-29 补充）：
+- 后端 `SecurityConfig.isPublicPATH()` 统一判定公开接口，放行上述只读 GET，精确排除 `records/trend/stats/favorites/history` 等个人数据；`KnowledgeController` 用 `currentUserIdOrNull()` 容忍游客无 token。
+- 前端 `request.js` 认证失败时**游客不再硬跳登录**（改温和提示），这是"点模块闪退回登录页"的根治；登录用户仍跳登录。
+- `AppLayout` 对游客隐藏情绪打卡/个人中心入口，下拉改为"登录/注册"；`emotion/profile` 路由加 `auth`。
+
 > 若想改额度，改 `GuestChat.java` 的 `DAILY_QUOTA` 常量，重新打包 jar 部署即可。
 
 ### 9.3 注册接口对公网开放
