@@ -191,7 +191,7 @@ entity(10)/mapper(11)/service(3:EmotionService,AssessmentService,KnowledgeServic
 修改：User.java(controller)、UserService、UserConvert、UserLoginResponseDTO、User(entity)、ConsultationSessionService、ConsultationMessageService、PsychologicalChat.java、chat.js(前端)、mental_health_assistant.sql
 
 ## 五、验证步骤
-1. DDL+种子执行：`mysql -uroot -p123456 mental_health_assistant < upgrade.sql`（失败则用其他方式直连执行）
+1. DDL+种子执行：`mysql -uroot -p<数据库密码> mental_health_assistant < upgrade.sql`（密码从环境变量读取，不要写死在文档或命令历史里；失败则用其他方式直连执行）
 2. 编译：`.\mvnw.cmd -o clean compile`（必须 clean）
 3. 启动：`.\mvnw.cmd -o dependency:copy-dependencies "-DoutputDirectory=target\lib"` + `java -cp "target\classes;target\lib\*" org.example.aispingboot.AiSpingbootApplication`
 4. 经 http://localhost:5173/api 代理 curl 验证：登录 → emotions(meta/checkin/list/trend/stats/delete) → assessments(categories/list/detail/submit/records) → knowledge(categories/articles/detail/favorite/history) → user(dashboard/profile/settings/data) → psychological-chat(PATCH/DELETE/hot-questions/topics) → crisis/resources
