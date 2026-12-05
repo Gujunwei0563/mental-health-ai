@@ -32,6 +32,9 @@ const MESSAGES = {
   [ERR.NETWORK]: '网络异常，请检查网络连接',
 }
 
-export function messageOf(code, fallback) {
-  return MESSAGES[code] || fallback || '操作失败，请稍后重试'
+export function messageOf(code, serverMessage) {
+  // 6000 业务异常在后端带有具体原因（如「密码或用户名输入有误」），
+  // 必须优先展示，否则所有业务错误都会被压成「操作未完成，请稍后重试」
+  if (code === ERR.BUSINESS_ERROR && serverMessage) return serverMessage
+  return MESSAGES[code] || serverMessage || '操作失败，请稍后重试'
 }

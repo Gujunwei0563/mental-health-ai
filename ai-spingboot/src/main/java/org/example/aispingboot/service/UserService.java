@@ -87,7 +87,7 @@ public class UserService {
         String inputPassword = commandDTO.getPassword() == null ? "" : commandDTO.getPassword().trim();
         if (user == null || !passwordEncoder.matches(inputPassword, user.getPassword())) {
             cacheService.recordLoginFailure(commandDTO.getUsername());
-            throw new BusinessException("用户名或密码错误");
+            throw new BusinessException("密码或用户名输入有误");
         }
 
         // 检查用户的状态
