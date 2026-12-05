@@ -156,7 +156,7 @@ public class PsychologicalChat {
                     return Flux.just(ServerSentEvent.<String>builder()
                             .event("error")
                             .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR.getCode(),
-                                    ResultCode.SYSTEM_ERROR.getMsg(), "AI 服务暂时不可用，请稍后再试")))
+                                    "AI 服务暂时不可用，请稍后再试", null)))
                             .build());
                 })
                 // error 事件后必须显式结束流，否则客户端会一直等待 done 直到超时

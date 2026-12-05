@@ -19,7 +19,8 @@ public class GlobarExceptionHandler {
         String message = e.getBindingResult().getFieldErrors().stream()
                 .map(FieldError::getDefaultMessage)
                 .collect(Collectors.joining(", "));
-        return Result.error(ResultCode.PARAM_ERROR.getCode(), ResultCode.PARAM_ERROR.getMsg(), message);
+        // 具体字段原因必须放进 msg（而非 data），否则前端通用文案会把它覆盖掉
+        return Result.error(ResultCode.PARAM_ERROR.getCode(), message, null);
     }
 
     // 处理业务异常

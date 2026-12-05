@@ -37,7 +37,7 @@ async function load() {
     scale.value = await getAssessment(route.params.id)
     document.title = `${scale.value?.title || '量表作答'} · 心晴`
   } catch {
-    ElMessage.error('量表不存在或已下架')
+    // 拦截器已弹出后端具体原因（不存在/系统错误/网络异常等），这里只做跳转，不再误报
     router.replace('/assessment')
   } finally {
     loading.value = false
@@ -140,7 +140,7 @@ function reset() {
           <div class="head__meta">
             <span><el-icon><List /></el-icon>{{ scale.questionCount }} 题</span>
             <span><el-icon><Timer /></el-icon>约 {{ scale.duration }} 分钟</span>
-            <span><el-icon><Lock /></el-icon>结果仅保存在你的浏览器</span>
+            <span><el-icon><Lock /></el-icon>结果会同步到你的账号</span>
           </div>
         </div>
         <div class="head__side">

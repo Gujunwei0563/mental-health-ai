@@ -25,7 +25,7 @@ const rules = computed(() => ({
   account: [{ required: true, message: '请输入手机号或邮箱', trigger: 'blur' }],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    { min: 6, message: '密码至少 6 位', trigger: 'blur' },
+    { min: 6, max: 50, message: '密码长度需在 6 到 50 位之间', trigger: 'blur' },
   ],
   nickname: mode.value === 'register' ? [{ required: true, message: '请给自己起个昵称', trigger: 'blur' }] : [],
 }))
@@ -153,7 +153,7 @@ function openCrisis() {
             <el-input
               v-model="form.password"
               type="password"
-              placeholder="至少 6 位"
+              placeholder="6 到 50 位"
               show-password
               :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
             >

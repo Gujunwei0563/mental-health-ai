@@ -46,7 +46,7 @@ async function load() {
     art.value = await getArticle(route.params.id)
     injectIds()
   } catch {
-    ElMessage.error('文章不存在')
+    // 拦截器已弹出后端具体原因，这里只做跳转，避免把网络/500 误报成「文章不存在」
     router.replace('/knowledge')
   } finally {
     loading.value = false

@@ -131,14 +131,14 @@ request.interceptors.response.use(
     return Promise.reject(new ApiError(code, messageOf(code, message), data))
   },
   (error) => {
+    const config = error?.config || {}
     if (error?.code === 'ECONNABORTED') {
-      ElMessage.error('请求超时，请稍后重试')
+      if (!config.silent) ElMessage.error('请求超时，请稍后重试')
       return Promise.reject(new ApiError(ERR.NETWORK, '请求超时'))
     }
 
     const status = error?.response?.status
     const code = error?.response?.data?.code
-    const config = error?.config || {}
 
     // 后端过期走 HTTP 401 + code A0232：静默续期后重放一次
     if (status === 401 && code === ERR.TOKEN_EXPIRED && !config.__retry && !config.skipAuthHandler) {
@@ -163,7 +163,7 @@ request.interceptors.response.use(
     const backendMsg = error?.response?.data?.msg || error?.response?.data?.message
     const backendCode = error?.response?.data?.code
     const msg = backendMsg || (status ? `服务异常（${status}）` : '网络异常，请检查网络连接')
-    ElMessage.error(msg)
+    if (!config.silent) ElMessage.error(msg)
     return Promise.reject(new ApiError(backendCode || ERR.NETWORK, msg, error?.response?.data))
   },
 )

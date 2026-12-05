@@ -62,7 +62,7 @@ async function copy(msg) {
     await navigator.clipboard.writeText(text)
     ElMessage.success('已复制到剪贴板')
   } catch {
-    ElMessage.warning('浏览器不允许读取剪贴板，请手动选择文本')
+    ElMessage.warning('浏览器不允许写入剪贴板，请手动选择文本')
   }
 }
 

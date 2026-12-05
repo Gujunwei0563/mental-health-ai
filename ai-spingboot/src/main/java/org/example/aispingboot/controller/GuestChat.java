@@ -111,7 +111,7 @@ public class GuestChat {
                     return Flux.just(ServerSentEvent.<String>builder()
                             .event("error")
                             .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR.getCode(),
-                                    ResultCode.SYSTEM_ERROR.getMsg(), "AI 服务暂时不可用，请稍后再试")))
+                                    "AI 服务暂时不可用，请稍后再试", null)))
                             .build());
                 })
                 .delayElements(Duration.ofMillis(50));

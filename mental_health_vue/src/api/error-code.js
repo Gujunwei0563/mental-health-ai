@@ -23,7 +23,7 @@ const MESSAGES = {
   [ERR.PARAM_INVALID]: '请求参数格式不正确',
   [ERR.UNAUTHORIZED]: '登录状态已失效，请重新登录',
   [ERR.TOKEN_INVALID]: '登录状态无效，请重新登录',
-  [ERR.TOKEN_EXPIRED]: '登录已过期，正在为你续期',
+  [ERR.TOKEN_EXPIRED]: '登录已过期，请重新登录',
   [ERR.TOKEN_BLOCKED]: '登录状态已被禁用，请重新登录',
   [ERR.FORBIDDEN]: '暂无访问权限',
   [ERR.SYSTEM_ERROR]: '服务暂时不可用，请稍后再试',
@@ -33,8 +33,9 @@ const MESSAGES = {
 }
 
 export function messageOf(code, serverMessage) {
-  // 6000 业务异常在后端带有具体原因（如「密码或用户名输入有误」），
-  // 必须优先展示，否则所有业务错误都会被压成「操作未完成，请稍后重试」
-  if (code === ERR.BUSINESS_ERROR && serverMessage) return serverMessage
-  return MESSAGES[code] || serverMessage || '操作失败，请稍后重试'
+  // 登录态提示用前端统一文案，避免「token已过期」这类技术文案直接暴露
+  if (code === ERR.TOKEN_EXPIRED) return MESSAGES[code]
+  // 后端 msg 带具体原因时一律优先展示，避免 6000/400/4001/500 等被通用文案覆盖
+  if (serverMessage) return serverMessage
+  return MESSAGES[code] || '操作失败，请稍后重试'
 }
