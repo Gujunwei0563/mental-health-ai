@@ -198,9 +198,14 @@ onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
 <style scoped lang="scss">
 .detail {
+  // 父容器 .layout__body 是 height:100% + overflow:hidden，
+  // 本页必须自己声明高度与纵向滚动，否则长文章超出视口后被裁掉、无法下拉。
+  height: 100%;
+  overflow-y: auto;
   max-width: 1080px;
   margin: 0 auto;
   padding: 14px 20px 60px;
+  @include scrollbar(6px);
 
   &__bar {
     display: flex;
