@@ -34,6 +34,7 @@ import org.springframework.web.reactive.result.view.Fragment;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -50,6 +51,9 @@ public class PsychologicalChat {
 
     @Autowired
     private ConsultationMessageService consultationMessageService;
+
+    @Autowired
+    private org.example.aispingboot.AiService.ConversationInsightService conversationInsightService;
 
     // 从当前请求的token中解析用户ID
     private Long currentUserId() {
@@ -128,21 +132,38 @@ public class PsychologicalChat {
                     // 流结束时才查询：此时 AI 回复已入库，回填真实 messageId 供点赞/点踩/删除使用
                     Long lastUserId = null;
                     Long lastAiId = null;
+                    List<String> historyUserMessages = new ArrayList<>();
                     try {
                         var list = consultationMessageService.listMessagesBySession(dbSessionId);
                         for (var m : list) {
                             // list 按 createdAt 升序：两条都取最后一条，回填的是本轮刚产生的消息
-                            if (m.getSenderType() != null && m.getSenderType() == 1) lastUserId = m.getId();
+                            if (m.getSenderType() != null && m.getSenderType() == 1) {
+                                lastUserId = m.getId();
+                                // 收集全部用户消息用于风险扫描（风险状态只升不降）
+                                if (m.getContent() != null) historyUserMessages.add(m.getContent());
+                            }
                             if (m.getSenderType() != null && m.getSenderType() == 2) lastAiId = m.getId();
                         }
                     } catch (Exception e) {
                         log.warn("回填 messageId 失败 sessionId={}", dbSessionId, e);
                     }
+
+                    // 实时情绪识别 + 安全评估：替换原先硬编码的 neutral / low
+                    org.example.aispingboot.AiService.ConversationInsightService.Insight insight;
+                    try {
+                        insight = conversationInsightService.analyze(
+                                streamDTO.getUserMessage(), historyUserMessages);
+                    } catch (Exception e) {
+                        log.warn("对话洞察分析失败 sessionId={}", dbSessionId, e);
+                        insight = new org.example.aispingboot.AiService.ConversationInsightService.Insight(
+                                "平静", "low", List.of(), List.of());
+                    }
+
                     Map<String, Object> done = new java.util.LinkedHashMap<>();
-                    done.put("emotion", "neutral");
-                    done.put("riskLevel", "low");
-                    done.put("suggestions", List.of());
-                    done.put("references", List.of());
+                    done.put("emotion", insight.emotion());
+                    done.put("riskLevel", insight.riskLevel());
+                    done.put("suggestions", insight.suggestions());
+                    done.put("references", insight.references());
                     done.put("usage", Map.of("totalTokens", 0));
                     if (lastUserId != null) done.put("userMessageId", lastUserId);
                     if (lastAiId != null) done.put("messageId", lastAiId);

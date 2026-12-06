@@ -66,7 +66,7 @@ function openCrisis() {
         <div class="emotion__main">
           <span class="emotion__name">{{ dominant || '暂未识别' }}</span>
           <span class="emotion__desc">
-            {{ dominant ? '来自 AI 对最近回复的判断，仅供参考' : '继续聊聊，我会更容易理解你的状态' }}
+            {{ dominant ? '根据你本轮对话的内容识别，仅供参考' : '继续聊聊，我会更容易理解你的状态' }}
           </span>
         </div>
         <div class="emotion__dots">
@@ -93,7 +93,7 @@ function openCrisis() {
         </el-icon>
         <div>
           <strong>{{ riskText }}</strong>
-          <span>依据对话中的表述自动判断，不替代专业评估</span>
+          <span>扫描本次对话内容自动判断；一旦出现危机表述会持续提示，不替代专业评估</span>
         </div>
         <el-button v-if="insight?.riskLevel === 'high'" size="small" type="danger" plain @click="openCrisis">
           求助资源
@@ -155,7 +155,7 @@ function openCrisis() {
     </section>
 
     <p class="insight__foot">
-      所有分析仅在你的浏览器内展示，加密存储，不会分享给第三方。
+      情绪与安全提示依据对话内容自动识别，仅供自我觉察参考，不构成心理诊断。
     </p>
   </aside>
 </template>

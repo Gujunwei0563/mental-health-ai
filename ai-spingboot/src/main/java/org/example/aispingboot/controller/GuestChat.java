@@ -20,7 +20,9 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -40,6 +42,12 @@ public class GuestChat {
 
     @Autowired
     private CacheService cacheService;
+
+    @Autowired
+    private org.example.aispingboot.AiService.ConversationInsightService conversationInsightService;
+
+    @Autowired
+    private org.springframework.ai.chat.memory.ChatMemory chatMemory;
 
     @jakarta.annotation.Resource
     private jakarta.servlet.http.HttpServletRequest httpRequest;
@@ -92,12 +100,34 @@ public class GuestChat {
                         .data(JSONUtil.toJsonStr(Result.ok(Map.of("content", fragment, "type", "normal"))))
                         .build())
                 .concatWith(Flux.defer(() -> {
+                    // 游客不落库，历史从内存记忆取，保证同一游客风险状态只升不降
+                    List<String> historyUserMessages = new ArrayList<>();
+                    try {
+                        String conversationId = "conversation_guest_" + guestId;
+                        for (org.springframework.ai.chat.messages.Message m : chatMemory.get(conversationId)) {
+                            if (m instanceof org.springframework.ai.chat.messages.UserMessage um
+                                    && um.getText() != null) {
+                                historyUserMessages.add(um.getText());
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.warn("游客洞察历史读取失败 guestId={}", mask(guestId), e);
+                    }
+                    org.example.aispingboot.AiService.ConversationInsightService.Insight insight;
+                    try {
+                        insight = conversationInsightService.analyze(
+                                dto.getUserMessage(), historyUserMessages);
+                    } catch (Exception e) {
+                        log.warn("游客对话洞察分析失败 guestId={}", mask(guestId), e);
+                        insight = new org.example.aispingboot.AiService.ConversationInsightService.Insight(
+                                "平静", "low", java.util.List.of(), java.util.List.of());
+                    }
                     Map<String, Object> done = new LinkedHashMap<>();
                     done.put("guestRemaining", remaining);
-                    done.put("emotion", "neutral");
-                    done.put("riskLevel", "low");
-                    done.put("suggestions", java.util.List.of());
-                    done.put("references", java.util.List.of());
+                    done.put("emotion", insight.emotion());
+                    done.put("riskLevel", insight.riskLevel());
+                    done.put("suggestions", insight.suggestions());
+                    done.put("references", insight.references());
                     done.put("usage", Map.of("totalTokens", 0));
                     return Flux.just(ServerSentEvent.<String>builder()
                             .event("done")

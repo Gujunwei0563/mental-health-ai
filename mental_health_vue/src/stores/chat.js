@@ -211,14 +211,23 @@ export const useChatStore = defineStore('chat', {
                 draft.id = hit.id
               }
               hit.emotion = meta.emotion || hit.emotion
-              hit.riskLevel = meta.riskLevel || 'low'
+              // 风险只升不降：同一会话内一旦出现过高危表达，后续消息保持该等级，
+              // 避免用户转向别的话题后安全提示被降级成「当前状态平稳」
+              const rank = { low: 0, medium: 1, high: 2 }
+              const prevRank = rank[this.insight?.riskLevel] ?? 0
+              const nextRank = rank[meta.riskLevel] ?? 0
+              hit.riskLevel = nextRank >= prevRank ? meta.riskLevel : this.insight.riskLevel
               hit.suggestions = meta.suggestions || []
               hit.references = meta.references || []
               hit.tokens = meta.usage?.totalTokens
             }
+            // insight 同样只升不降
+            const rank2 = { low: 0, medium: 1, high: 2 }
+            const prev2 = rank2[this.insight?.riskLevel] ?? 0
+            const next2 = rank2[meta.riskLevel] ?? 0
             this.insight = {
               emotion: meta.emotion,
-              riskLevel: meta.riskLevel,
+              riskLevel: next2 >= prev2 ? meta.riskLevel : this.insight.riskLevel,
               suggestions: meta.suggestions || [],
               references: meta.references || [],
               usage: meta.usage,
