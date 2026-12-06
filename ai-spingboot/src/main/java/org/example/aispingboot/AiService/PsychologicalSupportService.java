@@ -21,7 +21,9 @@ import reactor.core.publisher.FluxSink;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class PsychologicalSupportService {
@@ -91,22 +93,37 @@ public class PsychologicalSupportService {
             // 进行流式对话
             // 对话记忆按用户+会话隔离，避免不同用户共用同一段上下文
             String conversationId = "conversation_" + userId + "_" + sessionId;
-            // 构建系统提示词
-            List<Message> userMessages = new ArrayList<>();
-            userMessages.add(new UserMessage(userMessage));
-            chatMemory.add(conversationId, userMessages);
-            Prompt prompt = new Prompt(List.of(
-                    new SystemMessage(PromptManage.systemPromptFor(mode))
-            ));
 
-            //用于存储AI完成的响应
+            // 消息顺序必须是「唯一 system 在最前 → 历史 → 本轮用户消息」。
+            // 实测 DeepSeek-V3 经硅基流动在以下两种情况下会完全停止调用工具：
+            //   1) 出现两个 system 消息（原 defaultSystem + Prompt 里的 SystemMessage）
+            //   2) system 消息不在最前面（MessageChatMemoryAdvisor 会把历史插到它前面）
+            // 因此这里手工组装消息，不再依赖 MessageChatMemoryAdvisor 的消息注入。
+            List<Message> messages = new ArrayList<>();
+            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage)));
+            messages.addAll(chatMemory.get(conversationId));
+            messages.add(new UserMessage(userMessage));
+            Prompt prompt = new Prompt(messages);
+
+            // 用于存储AI完成的响应
             StringBuilder fullResponse = new StringBuilder();
+
+            // 工具上下文：userId 必须在 Servlet 线程侧注入。
+            // Spring AI 的流式工具执行发生在 boundedElastic 线程上，Servlet 的 ThreadLocal
+            // （RequestContextHolder）在那里已失效，所以不能用 JwtTokenUtil.getCurrentToken()。
+            // userId 不作为模型可见参数，模型无法伪造或篡改。
+            Map<String, Object> toolContext = new LinkedHashMap<>();
+            if (userId != null) {
+                toolContext.put("userId", userId);
+            } else {
+                // 声明了 ToolContext 形参的工具要求上下文非空，否则 MethodToolCallback 抛异常
+                toolContext.put("guest", true);
+            }
 
             // 使用chatClient发送消息到Open AI
             // 客户端断开（关页面/隧道中断）时必须取消上游订阅，否则 HTTP 连接会悬挂占满连接池
             Disposable subscription = chatClient.prompt(prompt)
-                    .user(userMessage)
-                    .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .toolContext(toolContext)
                     .stream()
                     .content()
                     // 上游长时间无响应时主动结束，避免无限等待
@@ -124,10 +141,13 @@ public class PsychologicalSupportService {
                         String completeRes = fullResponse.toString();
                         // 将AI返回的内容保存到数据库
                         consultationMessageService.saveAimessage(dbSessionId, completeRes, "openai");
-                        // 添加AI回复到chatMemory
-                        List<Message> aiMessages = new ArrayList<>();
-                        aiMessages.add(new AssistantMessage(completeRes));
-                        chatMemory.add(conversationId, aiMessages);
+                        // 本轮「用户消息 + AI 回复」成对写入记忆。
+                        // 每轮只存 2 条（原先因手动 add + Advisor 各存一次会存 4 条，
+                        // 30 条窗口实际只够约 7 轮）。
+                        List<Message> turn = new ArrayList<>();
+                        turn.add(new UserMessage(userMessage));
+                        turn.add(new AssistantMessage(completeRes));
+                        chatMemory.add(conversationId, turn);
 
                         sink.complete();
                     })
@@ -152,17 +172,23 @@ public class PsychologicalSupportService {
     public Flux<String> streamGuestChat(String guestId, String userMessage, String mode) {
         return Flux.create(sink -> {
             String conversationId = "conversation_guest_" + guestId;
-            List<Message> userMessages = new ArrayList<>();
-            userMessages.add(new UserMessage(userMessage));
-            chatMemory.add(conversationId, userMessages);
-            Prompt prompt = new Prompt(List.of(
-                    new SystemMessage(PromptManage.systemPromptFor(mode))
-            ));
+
+            // 与登录链路同理：唯一 system 在最前 → 历史 → 本轮用户消息
+            List<Message> messages = new ArrayList<>();
+            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage)));
+            messages.addAll(chatMemory.get(conversationId));
+            messages.add(new UserMessage(userMessage));
+            Prompt prompt = new Prompt(messages);
 
             StringBuilder fullResponse = new StringBuilder();
+            // 游客没有 userId，但仍必须传非空 toolContext：
+            // 需要登录的工具会从中读不到 userId 并返回"请先登录"提示，
+            // 而不是让 MethodToolCallback 抛 IllegalArgumentException 中断整轮对话。
+            Map<String, Object> toolContext = new LinkedHashMap<>();
+            toolContext.put("guest", true);
+
             Disposable subscription = chatClient.prompt(prompt)
-                    .user(userMessage)
-                    .advisors(advisorSpec -> advisorSpec.param(ChatMemory.CONVERSATION_ID, conversationId))
+                    .toolContext(toolContext)
                     .stream()
                     .content()
                     .timeout(Duration.ofSeconds(90))
@@ -172,9 +198,10 @@ public class PsychologicalSupportService {
                     })
                     .doOnComplete(() -> {
                         if (sink.isCancelled()) return;
-                        List<Message> aiMessages = new ArrayList<>();
-                        aiMessages.add(new AssistantMessage(fullResponse.toString()));
-                        chatMemory.add(conversationId, aiMessages);
+                        List<Message> turn = new ArrayList<>();
+                        turn.add(new UserMessage(userMessage));
+                        turn.add(new AssistantMessage(fullResponse.toString()));
+                        chatMemory.add(conversationId, turn);
                         sink.complete();
                     })
                     .doOnError(error -> {
