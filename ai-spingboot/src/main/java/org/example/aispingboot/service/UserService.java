@@ -70,23 +70,35 @@ public class UserService {
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     public UserLoginResponseDTO login(UserLoginCommandDTO commandDTO) {
-        // 构建查询条件
-        LambdaQueryWrapper<User> queryWrapper =  new LambdaQueryWrapper<>();
-        queryWrapper.eq(User::getUsername, commandDTO.getUsername())
+        String account = commandDTO.getUsername() == null ? "" : commandDTO.getUsername().trim();
+        // 构建查询条件（支持用户名、邮箱或手机号登录）
+        LambdaQueryWrapper<User> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(User::getUsername, account)
                 .or()
-                .eq(User::getEmail, commandDTO.getUsername());
+                .eq(User::getEmail, account)
+                .or()
+                .eq(User::getPhone, account);
         // 登录失败限速：同一账号连续失败 5 次锁定 15 分钟，防止撞库
-        if (cacheService.isLoginLocked(commandDTO.getUsername())) {
+        if (cacheService.isLoginLocked(account)) {
             throw new BusinessException("登录失败次数过多，请 15 分钟后再试");
         }
 
         // 调用MP API查询
-        User user = userMapper.selectOne(queryWrapper);
+        List<User> matched = userMapper.selectList(queryWrapper);
+        User user = matched.isEmpty() ? null : matched.get(0);
+
+        // 同时按真实用户 ID 限速，防止切换用户名/邮箱/手机号或大小写绕过锁定
+        if (user != null && cacheService.isLoginLocked("uid:" + user.getId())) {
+            throw new BusinessException("登录失败次数过多，请 15 分钟后再试");
+        }
 
         // 用户不存在与密码错误统一提示，避免账号枚举
         String inputPassword = commandDTO.getPassword() == null ? "" : commandDTO.getPassword().trim();
         if (user == null || !passwordEncoder.matches(inputPassword, user.getPassword())) {
-            cacheService.recordLoginFailure(commandDTO.getUsername());
+            cacheService.recordLoginFailure(account);
+            if (user != null) {
+                cacheService.recordLoginFailure("uid:" + user.getId());
+            }
             throw new BusinessException("密码或用户名输入有误");
         }
 
@@ -94,7 +106,11 @@ public class UserService {
         if (!user.isActive()) {
             throw new BusinessException("用户已被禁用，请联系管理员");
         }
-        cacheService.clearLoginFailures(commandDTO.getUsername());
+        cacheService.clearLoginFailures(account);
+        cacheService.clearLoginFailures("uid:" + user.getId());
+        if (user.getUsername() != null) cacheService.clearLoginFailures(user.getUsername());
+        if (user.getEmail() != null) cacheService.clearLoginFailures(user.getEmail());
+        if (user.getPhone() != null) cacheService.clearLoginFailures(user.getPhone());
 
         // 生成 access token 与 refresh token
         String token = JwtTokenUtil.generateToken(user.getId(), user.getUsername(), user.getUserType());
@@ -128,10 +144,21 @@ public class UserService {
         }
 
         // 检查邮箱是否存在
-        LambdaQueryWrapper<User> emailQuery =  new LambdaQueryWrapper<>();
+        LambdaQueryWrapper<User> emailQuery = new LambdaQueryWrapper<>();
         emailQuery.eq(User::getEmail, commandDTO.getEmail());
         if (userMapper.selectCount(emailQuery) > 0) {
             throw new BusinessException("邮箱已存在");
+        }
+
+        // 若传入手机号，校验手机号是否已被绑定
+        if (commandDTO.getPhone() != null && !commandDTO.getPhone().isBlank()) {
+            String phone = commandDTO.getPhone().trim();
+            commandDTO.setPhone(phone);
+            if (userMapper.selectCount(new LambdaQueryWrapper<User>().eq(User::getPhone, phone)) > 0) {
+                throw new BusinessException("手机号已被注册");
+            }
+        } else {
+            commandDTO.setPhone(null);
         }
 
         // 角色只能由服务端赋值：注册接口一律创建普通用户，禁止客户端自选管理员
@@ -208,10 +235,30 @@ public class UserService {
             user.setIdentity(dto.getIdentity());
         }
         if (dto.getPhone() != null) {
-            user.setPhone(dto.getPhone());
+            String phone = dto.getPhone().trim();
+            if (phone.isEmpty()) {
+                user.setPhone(null);
+            } else {
+                Long count = userMapper.selectCount(new LambdaQueryWrapper<User>()
+                        .eq(User::getPhone, phone)
+                        .ne(User::getId, userId));
+                if (count > 0) {
+                    throw new BusinessException("该手机号已被其他账号使用");
+                }
+                user.setPhone(phone);
+            }
         }
         if (dto.getEmail() != null) {
-            user.setEmail(dto.getEmail());
+            String email = dto.getEmail().trim();
+            if (!email.isEmpty()) {
+                Long count = userMapper.selectCount(new LambdaQueryWrapper<User>()
+                        .eq(User::getEmail, email)
+                        .ne(User::getId, userId));
+                if (count > 0) {
+                    throw new BusinessException("该邮箱已被其他账号使用");
+                }
+                user.setEmail(email);
+            }
         }
         if (dto.getConsultationMode() != null) {
             user.setConsultationMode(dto.getConsultationMode());
@@ -267,7 +314,11 @@ public class UserService {
         }
         settings.setUpdatedAt(LocalDateTime.now());
         if (userSettingsMapper.selectById(userId) == null) {
-            userSettingsMapper.insert(settings);
+            try {
+                userSettingsMapper.insert(settings);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                userSettingsMapper.updateById(settings);
+            }
         } else {
             userSettingsMapper.updateById(settings);
         }

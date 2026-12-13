@@ -20,6 +20,7 @@ public class ResponseUtil {
         int status = switch (resultCode) {
             case UNAUTHORIZED, ACCESS_UNAUTHORIZED, TOKEN_INVALID, TOKEN_EXPIRED, TOKEN_BLOCKED -> HttpStatus.UNAUTHORIZED.value();
             case TOKEN_ACCESS_FORBIDDEN -> HttpStatus.FORBIDDEN.value();
+            case SYSTEM_ERROR -> HttpStatus.SERVICE_UNAVAILABLE.value();
             default -> HttpStatus.BAD_REQUEST.value();
         };
         response.setStatus(status);

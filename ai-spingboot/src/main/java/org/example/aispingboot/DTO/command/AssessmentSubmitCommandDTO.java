@@ -22,7 +22,7 @@ public class AssessmentSubmitCommandDTO {
         @NotNull(message = "选项不能为空")
         private Integer option;
 
-        @NotNull(message = "分数不能为空")
+        // 保留可选兼容字段：服务端一律按数据库题库重新计分，不信任客户端分数
         private Integer score;
     }
 }

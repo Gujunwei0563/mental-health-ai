@@ -19,6 +19,7 @@ const adaptMessage = (m) => ({
   id: m.id,
   role: m.senderType === 1 ? 'user' : 'assistant',
   content: m.content || '',
+  feedback: m.feedback || null,
   createdAt: m.createdAt ? new Date(m.createdAt).getTime() : Date.now(),
 })
 

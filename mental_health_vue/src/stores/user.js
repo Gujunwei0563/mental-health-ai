@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { getItem, removeItem, setItem } from '@/utils/storage'
+import { applyTheme } from '@/utils/theme'
 import * as authApi from '@/api/auth'
 import * as userApi from '@/api/user'
 
@@ -80,12 +81,14 @@ export const useUserStore = defineStore('user', {
       const data = await userApi.getSettings()
       this.settings = data
       setItem('settings', data)
+      applyTheme(data?.theme || 'light')
       return data
     },
     async updateSettings(patch) {
       const data = await userApi.updateSettings(patch)
       this.settings = data
       setItem('settings', data)
+      applyTheme(data?.theme || 'light')
       return data
     },
     async updateProfile(patch) {
@@ -103,6 +106,8 @@ export const useUserStore = defineStore('user', {
     reset() {
       this.setToken('')
       this.setProfile(null)
+      this.settings = null
+      applyTheme('light')
       removeItem('guest-mode')
       removeItem('refresh-token')
     },

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 
@@ -14,6 +14,7 @@ const router = useRouter()
 const chat = useChatStore()
 
 const art = ref(null)
+const detailRef = ref(null)
 const loading = ref(true)
 const reading = ref(false)
 const progress = ref(0)
@@ -42,15 +43,18 @@ function injectIds() {
 
 async function load() {
   loading.value = true
+  progress.value = 0
   try {
     art.value = await getArticle(route.params.id)
-    injectIds()
   } catch {
     // 拦截器已弹出后端具体原因，这里只做跳转，避免把网络/500 误报成「文章不存在」
     router.replace('/knowledge')
+    return
   } finally {
     loading.value = false
   }
+  await nextTick()
+  injectIds()
 }
 
 onMounted(load)
@@ -80,20 +84,18 @@ function askAi() {
 }
 
 function onScroll() {
-  const el = document.documentElement
+  const el = detailRef.value
+  if (!el) return
   const max = el.scrollHeight - el.clientHeight
   progress.value = max > 0 ? Math.min(100, Math.round((el.scrollTop / max) * 100)) : 0
 }
 
-onMounted(() => window.addEventListener('scroll', onScroll, { passive: true }))
-watch(loading, (v) => {
-  if (!v) setTimeout(injectIds, 30)
-})
-onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
+onMounted(() => detailRef.value?.addEventListener('scroll', onScroll, { passive: true }))
+onBeforeUnmount(() => detailRef.value?.removeEventListener('scroll', onScroll))
 </script>
 
 <template>
-  <div v-loading="loading" class="detail">
+  <div ref="detailRef" v-loading="loading" class="detail">
     <div class="detail__bar">
       <button class="back" @click="router.push('/knowledge')">
         <el-icon><ArrowLeft /></el-icon>知识科普

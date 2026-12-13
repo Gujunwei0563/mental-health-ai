@@ -3,6 +3,8 @@ package org.example.aispingboot.AiService;
 import org.example.aispingboot.DTO.command.ConsultationSessionCreateDTO;
 import org.example.aispingboot.DTO.response.ConsultationMessageResponseDTO;
 import org.example.aispingboot.entity.ConsultationSession;
+import org.example.aispingboot.entity.UserSettings;
+import org.example.aispingboot.mapper.UserSettingsMapper;
 import org.example.aispingboot.service.ConsultationMessageService;
 import org.example.aispingboot.service.ConsultationSessionService;
 import org.springframework.ai.chat.client.ChatClient;
@@ -21,12 +23,15 @@ import reactor.core.publisher.FluxSink;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 @Service
 public class PsychologicalSupportService {
+    private static final int MAX_GUEST_MEMORY_SESSIONS = 300;
+
     @Autowired
     @Qualifier("open-ai")
     private ChatClient chatClient;
@@ -39,6 +44,22 @@ public class PsychologicalSupportService {
 
     @Autowired
     private ConsultationMessageService consultationMessageService;
+
+    @Autowired(required = false)
+    private UserSettingsMapper userSettingsMapper;
+
+    /** LRU 追踪游客会话记忆，超过上限自动清理最久未活跃的游客上下文，防止内存 OOM */
+    private final Map<String, Long> guestMemoryLru = Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+                    if (size() > MAX_GUEST_MEMORY_SESSIONS) {
+                        chatMemory.clear(eldest.getKey());
+                        return true;
+                    }
+                    return false;
+                }
+            });
 
     public StructOutPut.StreamChatSession startSession(Long userId, ConsultationSessionCreateDTO createDTO) {
         // 创建数据库会话记录
@@ -90,18 +111,23 @@ public class PsychologicalSupportService {
                 consultationMessageService.saveUserMessage(dbSessionId, userMessage, null);
             }
 
-            // 进行流式对话
-            // 对话记忆按用户+会话隔离，避免不同用户共用同一段上下文
+            // 对话记忆按用户+会话隔离，并尊重用户的长期记忆偏好开关
             String conversationId = "conversation_" + userId + "_" + sessionId;
+            boolean memoryEnabled = true;
+            if (userSettingsMapper != null && userId != null) {
+                UserSettings settings = userSettingsMapper.selectById(userId);
+                if (settings != null && Integer.valueOf(0).equals(settings.getMemoryEnabled())) {
+                    memoryEnabled = false;
+                }
+            }
+            final boolean useMemory = memoryEnabled;
 
             // 消息顺序必须是「唯一 system 在最前 → 历史 → 本轮用户消息」。
-            // 实测 DeepSeek-V3 经硅基流动在以下两种情况下会完全停止调用工具：
-            //   1) 出现两个 system 消息（原 defaultSystem + Prompt 里的 SystemMessage）
-            //   2) system 消息不在最前面（MessageChatMemoryAdvisor 会把历史插到它前面）
-            // 因此这里手工组装消息，不再依赖 MessageChatMemoryAdvisor 的消息注入。
             List<Message> messages = new ArrayList<>();
             messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage)));
-            messages.addAll(chatMemory.get(conversationId));
+            if (useMemory) {
+                messages.addAll(chatMemory.get(conversationId));
+            }
             messages.add(new UserMessage(userMessage));
             Prompt prompt = new Prompt(messages);
 
@@ -141,13 +167,12 @@ public class PsychologicalSupportService {
                         String completeRes = fullResponse.toString();
                         // 将AI返回的内容保存到数据库
                         consultationMessageService.saveAimessage(dbSessionId, completeRes, "openai");
-                        // 本轮「用户消息 + AI 回复」成对写入记忆。
-                        // 每轮只存 2 条（原先因手动 add + Advisor 各存一次会存 4 条，
-                        // 30 条窗口实际只够约 7 轮）。
-                        List<Message> turn = new ArrayList<>();
-                        turn.add(new UserMessage(userMessage));
-                        turn.add(new AssistantMessage(completeRes));
-                        chatMemory.add(conversationId, turn);
+                        if (useMemory) {
+                            List<Message> turn = new ArrayList<>();
+                            turn.add(new UserMessage(userMessage));
+                            turn.add(new AssistantMessage(completeRes));
+                            chatMemory.add(conversationId, turn);
+                        }
 
                         sink.complete();
                     })
@@ -172,6 +197,7 @@ public class PsychologicalSupportService {
     public Flux<String> streamGuestChat(String guestId, String userMessage, String mode) {
         return Flux.create(sink -> {
             String conversationId = "conversation_guest_" + guestId;
+            guestMemoryLru.put(conversationId, System.currentTimeMillis());
 
             // 与登录链路同理：唯一 system 在最前 → 历史 → 本轮用户消息
             List<Message> messages = new ArrayList<>();

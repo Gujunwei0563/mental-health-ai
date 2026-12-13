@@ -22,7 +22,21 @@ const form = reactive({
 })
 
 const rules = computed(() => ({
-  account: [{ required: true, message: '请输入手机号或邮箱', trigger: 'blur' }],
+  account: [
+    { required: true, message: '请输入手机号或邮箱', trigger: 'blur' },
+    ...(mode.value === 'register'
+      ? [
+          {
+            validator: (_rule, value, cb) => {
+              const v = String(value || '').trim()
+              const ok = /^1[3-9]\d{9}$/.test(v) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
+              cb(ok ? undefined : new Error('请输入有效的手机号或邮箱地址'))
+            },
+            trigger: 'blur',
+          },
+        ]
+      : []),
+  ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
     { min: 6, max: 50, message: '密码长度需在 6 到 50 位之间', trigger: 'blur' },
@@ -44,6 +58,13 @@ const highlights = [
   { icon: 'Sunny', text: '每天一分钟打卡，看见情绪的波动规律' },
 ]
 
+function safeRedirect(raw, fallback = '/chat') {
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//')) {
+    return raw
+  }
+  return fallback
+}
+
 async function submit() {
   // 防止 Enter 键同时触发 input keyup 与表单 submit 造成重复请求
   if (loading.value) return
@@ -57,7 +78,7 @@ async function submit() {
     if (mode.value === 'register') payload.nickname = form.nickname.trim()
     await (mode.value === 'login' ? user.login(payload) : user.register(payload))
     ElMessage.success(mode.value === 'login' ? '登录成功' : '注册成功，欢迎你来')
-    router.replace(route.query.redirect || '/chat')
+    router.replace(safeRedirect(route.query.redirect))
   } finally {
     loading.value = false
   }
@@ -68,8 +89,8 @@ function enterAsGuest() {
   ElMessage.info('已进入体验模式，对话、打卡与测评记录不会被保存')
   // 若来源是需登录的页面（如 /profile、/emotion），游客进去会被守卫再次弹回登录页形成死循环，
   // 统一改为回 /chat；其余 redirect 正常跟随
-  const target = route.query.redirect
-  const safe = typeof target === 'string' && target.startsWith('/') && !target.startsWith('/profile') && !target.startsWith('/emotion')
+  const target = safeRedirect(route.query.redirect, '')
+  const safe = target && !target.startsWith('/profile') && !target.startsWith('/emotion')
   router.replace(safe ? target : '/chat')
 }
 

@@ -114,7 +114,7 @@ public class EmotionService {
     // 情绪趋势（最近 days 天，逐日填充）
     public Map<String, Object> trend(Long userId, Integer days) {
         int range = days == null || days < 1 ? 30 : Math.min(days, 90);
-        LocalDate start = LocalDate.now().minusDays(range - 1L);
+        LocalDate start = LocalDate.now(CacheService.BIZ_ZONE).minusDays(range - 1L);
 
         List<EmotionCheckin> list = emotionCheckinMapper.selectList(new LambdaQueryWrapper<EmotionCheckin>()
                 .eq(EmotionCheckin::getUserId, userId)
@@ -156,8 +156,8 @@ public class EmotionService {
         }
         double avgScore = total == 0 ? 0 : Math.round(avg / total * 10) / 10.0;
 
-        // 连续打卡天数：今天没有则从昨天开始向前数
-        LocalDate cursor = LocalDate.now();
+        // 连续打卡天数：今天没有则从昨天开始向前数（使用业务时区避免跨天偏差）
+        LocalDate cursor = LocalDate.now(CacheService.BIZ_ZONE);
         if (!dateSet.containsKey(cursor)) {
             cursor = cursor.minusDays(1);
         }

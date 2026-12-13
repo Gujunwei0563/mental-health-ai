@@ -1,5 +1,6 @@
 package org.example.aispingboot.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -53,8 +54,8 @@ public class ConsultationMessage {
     @TableField("ai_model")
     private String aiModel;
 
-    // 消息反馈 up:点赞 down:点踩
-    @TableField("feedback")
+    // 消息反馈 up:点赞 down:点踩（ALWAYS 允许传入 null 取消评价）
+    @TableField(value = "feedback", updateStrategy = FieldStrategy.ALWAYS)
     private String feedback;
 
     // 创建时间

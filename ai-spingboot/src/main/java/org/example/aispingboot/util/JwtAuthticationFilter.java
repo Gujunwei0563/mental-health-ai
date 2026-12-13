@@ -34,9 +34,11 @@ public class JwtAuthticationFilter extends OncePerRequestFilter {
     private CacheService cacheService;
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String requestUri = request.getRequestURI();
-        // 检查是否为公开路径
-        return SecurityConfig.isPublicPATH(requestUri);
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return true;
+        }
+        // 检查是否为公开路径（含 HTTP Method 校验）
+        return SecurityConfig.isPublicPATH(request.getMethod(), request.getRequestURI());
     }
 
     @Override
@@ -63,21 +65,28 @@ public class JwtAuthticationFilter extends OncePerRequestFilter {
                 return;
             }
             if (validationResult != null && validationResult.isValid()) {
-                // 检查 token 是否仍在 Redis 中（未被登出）。Redis 不可用时降级为仅信任已通过的 JWT 签名校验
+                // Fail-closed：检查 token 是否仍在 Redis 中（未被登出）。Redis 不可用时拒绝放行，防止已吊销凭证重新生效
                 boolean tokenValid;
                 try {
                     tokenValid = cacheService.isTokenValid(token);
                 } catch (DataAccessException e) {
-                    log.warn("Redis 不可用，鉴权降级为仅校验 JWT 签名", e);
-                    tokenValid = true;
+                    log.error("Redis 不可用，拒绝鉴权放行（fail-closed）", e);
+                    clearSecurityContext();
+                    ResponseUtil.writeError(response, ResultCode.SYSTEM_ERROR);
+                    return;
                 }
                 if (!tokenValid) {
                     clearSecurityContext();
                     ResponseUtil.writeError(response, ResultCode.TOKEN_INVALID);
                     return;
                 }
-                // 3. 查询用户信息验证用户的状态
-                UserLoginResponseDTO.UserDetailResponseDTO user = userService.getUserById(validationResult.getUserId());
+                // 3. 查询用户信息验证用户的状态（避免用户不存在时抛 BusinessException 导致 500）
+                UserLoginResponseDTO.UserDetailResponseDTO user = null;
+                try {
+                    user = userService.getUserById(validationResult.getUserId());
+                } catch (RuntimeException ignored) {
+                    user = null;
+                }
                 if (user != null && UserStatus.NORMAL.getCode().equals(user.getStatus())) {
                     // 4. 创建Spring Security认证对象
                     List<SimpleGrantedAuthority> authorities = Collections.singletonList(

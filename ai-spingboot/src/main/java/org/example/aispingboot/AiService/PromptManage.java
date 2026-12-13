@@ -97,19 +97,17 @@ public class PromptManage {
                     + "   - 北京心理危机干预中心：010-82951332\n"
                     + "3. 鼓励用户立即联系专业人员或身边信任的人。";
 
-    /** 是否命中危机信号 */
+    /** 是否命中危机信号（先剥离否定短语再匹配危机词，防止复合句中借否定词绕过检测） */
     public static boolean isCrisis(String userMessage) {
         if (userMessage == null || userMessage.isBlank()) {
             return false;
         }
-        String msg = userMessage.trim();
+        String cleaned = userMessage.trim();
         for (String neg : CRISIS_NEGATIONS) {
-            if (msg.contains(neg)) {
-                return false;
-            }
+            cleaned = cleaned.replace(neg, "");
         }
         for (String kw : CRISIS_KEYWORDS) {
-            if (msg.contains(kw)) {
+            if (cleaned.contains(kw)) {
                 return true;
             }
         }

@@ -9,6 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -16,6 +20,9 @@ import java.util.function.Supplier;
 // Redis 缓存服务：token 生命周期管理 + 登录限速 + 业务缓存
 @Service
 public class CacheService {
+
+    /** 业务日历时区，确保服务器在 UTC 时与国内用户自然日一致 */
+    public static final ZoneId BIZ_ZONE = ZoneId.of("Asia/Shanghai");
 
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
@@ -27,6 +34,7 @@ public class CacheService {
     private static final String KEY_KNOWLEDGE_CATEGORIES = "knowledge:categories";
     private static final String KEY_HOT_KEYWORDS = "knowledge:hot-keywords";
     private static final String KEY_GUEST_DAILY = "guest:daily:";
+    private static final String KEY_GUEST_IP_DAILY = "guest:ip-daily:";
 
     private static final int MAX_LOGIN_FAILURES = 5;
     private static final int LOGIN_LOCK_MINUTES = 15;
@@ -74,23 +82,42 @@ public class CacheService {
 
     // ==================== 登录失败限速 ====================
 
-    public boolean isLoginLocked(String username) {
-        Object value = redisTemplate.opsForValue().get(loginFailKey(username));
+    public boolean isLoginLocked(String identifier) {
+        Object value = safeGet(loginFailKey(identifier));
         return value instanceof Number && ((Number) value).intValue() >= MAX_LOGIN_FAILURES;
     }
 
-    public void recordLoginFailure(String username) {
-        String key = loginFailKey(username);
-        Object value = redisTemplate.opsForValue().get(key);
-        if (value instanceof Number && ((Number) value).intValue() > 0) {
-            redisTemplate.opsForValue().increment(key);
-        } else {
-            redisTemplate.opsForValue().set(key, 1, Duration.ofMinutes(LOGIN_LOCK_MINUTES));
+    public void recordLoginFailure(String identifier) {
+        String key = loginFailKey(identifier);
+        try {
+            Long n = redisTemplate.opsForValue().increment(key);
+            if (n != null && n == 1L) {
+                setExpireOrDelete(key, Duration.ofMinutes(LOGIN_LOCK_MINUTES));
+            } else if (n != null && n > 1L) {
+                // 防御并发/临界过期导致出现无 TTL 的永久键
+                Long ttl = redisTemplate.getExpire(key);
+                if (ttl != null && ttl < 0) {
+                    setExpireOrDelete(key, Duration.ofMinutes(LOGIN_LOCK_MINUTES));
+                }
+            }
+        } catch (DataAccessException ignored) {
+            // Redis 不可用时不阻塞主登录异常提示
         }
     }
 
-    public void clearLoginFailures(String username) {
-        redisTemplate.delete(loginFailKey(username));
+    public void clearLoginFailures(String identifier) {
+        try {
+            redisTemplate.delete(loginFailKey(identifier));
+        } catch (DataAccessException ignored) {
+        }
+    }
+
+    private void setExpireOrDelete(String key, Duration ttl) {
+        try {
+            redisTemplate.expire(key, ttl);
+        } catch (DataAccessException e) {
+            redisTemplate.delete(key);
+        }
     }
 
     // ==================== 游客每日限流 ====================
@@ -108,20 +135,45 @@ public class CacheService {
      * 返回自增后的值。Redis 不可用时降级返回 0（不阻断游客）。
      */
     public int incrGuestDailyCount(String guestId) {
-        String key = guestDailyKey(guestId);
+        return incrDailyCounter(guestDailyKey(guestId));
+    }
+
+    /**
+     * 游客当日次数 -1（AI 失败或超限回滚时退还额度），最低为 0。
+     */
+    public void decrementGuestDailyCount(String guestId) {
+        decrementDailyCounter(guestDailyKey(guestId));
+    }
+
+    /** 按 IP 维度的每日调用计数，防止客户端更换 guestId 刷量 */
+    public int getGuestIpDailyCount(String ip) {
+        Object value = safeGet(guestIpDailyKey(ip));
+        return value instanceof Number ? ((Number) value).intValue() : 0;
+    }
+
+    public int incrGuestIpDailyCount(String ip) {
+        return incrDailyCounter(guestIpDailyKey(ip));
+    }
+
+    public void decrementGuestIpDailyCount(String ip) {
+        decrementDailyCounter(guestIpDailyKey(ip));
+    }
+
+    private int incrDailyCounter(String key) {
         try {
             Long n = redisTemplate.opsForValue().increment(key);
             int count = n == null ? 1 : n.intValue();
             if (count == 1) {
-                // 只在首次设置过期，避免每次调用都刷新 TTL
-                java.time.LocalDate tomorrow = java.time.LocalDate.now().plusDays(1);
-                java.time.LocalDateTime midnight = tomorrow.atStartOfDay();
-                long seconds = java.time.Duration.between(java.time.LocalDateTime.now(), midnight).getSeconds();
-                try {
-                    redisTemplate.expire(key, Duration.ofSeconds(Math.max(seconds, 60)));
-                } catch (DataAccessException e) {
-                    // TTL 设置失败会导致次日无法重置，删除 key 让下次调用重新计数
-                    redisTemplate.delete(key);
+                LocalDate tomorrow = LocalDate.now(BIZ_ZONE).plusDays(1);
+                LocalDateTime midnight = tomorrow.atStartOfDay();
+                long seconds = Duration.between(LocalDateTime.now(BIZ_ZONE), midnight).getSeconds();
+                setExpireOrDelete(key, Duration.ofSeconds(Math.max(seconds, 60)));
+            } else {
+                Long ttl = redisTemplate.getExpire(key);
+                if (ttl != null && ttl < 0) {
+                    LocalDate tomorrow = LocalDate.now(BIZ_ZONE).plusDays(1);
+                    long seconds = Duration.between(LocalDateTime.now(BIZ_ZONE), tomorrow.atStartOfDay()).getSeconds();
+                    setExpireOrDelete(key, Duration.ofSeconds(Math.max(seconds, 60)));
                 }
             }
             return count;
@@ -130,15 +182,11 @@ public class CacheService {
         }
     }
 
-    /**
-     * 游客当日次数 -1（AI 失败时退还额度），最低为 0。
-     */
-    public void decrementGuestDailyCount(String guestId) {
-        String key = guestDailyKey(guestId);
+    private void decrementDailyCounter(String key) {
         try {
-            Object value = safeGet(key);
-            if (value instanceof Number && ((Number) value).intValue() > 0) {
-                redisTemplate.opsForValue().decrement(key);
+            Long val = redisTemplate.opsForValue().decrement(key);
+            if (val != null && val <= 0) {
+                redisTemplate.delete(key);
             }
         } catch (DataAccessException ignored) {
             // 退还失败不影响主流程
@@ -146,9 +194,13 @@ public class CacheService {
     }
 
     private static String guestDailyKey(String guestId) {
-        // guestId 为客户端随机串，做摘要避免污染 Redis key 空间 / 注入
-        String date = java.time.LocalDate.now().toString();
+        String date = LocalDate.now(BIZ_ZONE).toString();
         return KEY_GUEST_DAILY + date + ":" + sha256Hex(guestId == null ? "" : guestId);
+    }
+
+    private static String guestIpDailyKey(String ip) {
+        String date = LocalDate.now(BIZ_ZONE).toString();
+        return KEY_GUEST_IP_DAILY + date + ":" + sha256Hex(ip == null ? "" : ip);
     }
 
     // ==================== 业务缓存 ====================
@@ -242,7 +294,8 @@ public class CacheService {
     }
 
     private static String loginFailKey(String username) {
-        return KEY_LOGIN_FAIL + sha256Hex(username == null ? "" : username);
+        String normalized = username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
+        return KEY_LOGIN_FAIL + sha256Hex(normalized);
     }
 
     private static String sha256Hex(String value) {

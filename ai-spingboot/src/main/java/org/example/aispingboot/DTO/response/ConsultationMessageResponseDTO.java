@@ -33,6 +33,9 @@ public class ConsultationMessageResponseDTO {
     // 使用的AI模型
     private String aiModel;
 
+    // 消息反馈 up:点赞 down:点踩 null:未评价
+    private String feedback;
+
     // 创建时间
     private LocalDateTime createdAt;
 

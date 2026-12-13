@@ -57,10 +57,11 @@ class PromptManageTest {
     }
 
     @Test
-    @DisplayName("相反意思的表达不误判")
+    @DisplayName("相反意思的表达不误判，但复合句中的真实危机词不能被否定词屏蔽")
     void handlesNegation() {
         assertFalse(PromptManage.isCrisis("我不想死，我想好好活着"));
         assertFalse(PromptManage.isCrisis("别死啊"));
+        assertTrue(PromptManage.isCrisis("我不想死，但我真的活不下去了，准备割腕"));
     }
 
     @Test

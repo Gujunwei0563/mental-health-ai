@@ -95,6 +95,7 @@ public class ConsultationMessageService {
         responseDTO.setContent(message.getContent());
         responseDTO.setEmotionTag(message.getEmotionTag());
         responseDTO.setAiModel(message.getAiModel());
+        responseDTO.setFeedback(message.getFeedback());
         responseDTO.setCreatedAt(message.getCreatedAt());
 
         // 设置描述字段（通过实体方法获取）

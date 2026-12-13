@@ -168,7 +168,7 @@ public class KnowledgeService {
         }
 
         Map<String, Object> map = buildArticleMaps(List.of(article), userId).get(0);
-        map.put("body", article.getContent());
+        map.put("body", normalizeContentToMarkdown(article.getContent()));
         map.put("publishedAt", article.getPublishedAt());
         map.put("viewCount", viewCount);
         return map;
@@ -200,17 +200,25 @@ public class KnowledgeService {
         return result;
     }
 
-    // 收藏列表
+    // 收藏列表（保留按收藏时间倒序，并过滤已下架文章）
     public Map<String, Object> favorites(Long userId, Integer page, Integer pageSize) {
         Page<UserFavorite> p = favoriteMapper.selectPage(new Page<>(page, pageSize),
                 new LambdaQueryWrapper<UserFavorite>()
                         .eq(UserFavorite::getUserId, userId)
                         .orderByDesc(UserFavorite::getCreatedAt));
         List<String> articleIds = p.getRecords().stream().map(UserFavorite::getArticleId).collect(Collectors.toList());
-        List<KnowledgeArticle> articles = articleIds.isEmpty() ? List.of()
-                : articleMapper.selectBatchIds(articleIds).stream()
-                .filter(a -> a.getStatus() != null && a.getStatus() == 1)
-                .collect(Collectors.toList());
+        List<KnowledgeArticle> articles = new ArrayList<>();
+        if (!articleIds.isEmpty()) {
+            Map<String, KnowledgeArticle> byId = articleMapper.selectBatchIds(articleIds).stream()
+                    .filter(a -> a.getStatus() != null && a.getStatus() == 1)
+                    .collect(Collectors.toMap(KnowledgeArticle::getId, a -> a, (a, b) -> a));
+            for (String id : articleIds) {
+                KnowledgeArticle article = byId.get(id);
+                if (article != null) {
+                    articles.add(article);
+                }
+            }
+        }
         List<Map<String, Object>> list = buildArticleMaps(articles, userId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("list", list);
@@ -287,5 +295,30 @@ public class KnowledgeService {
             map.put("favorited", favoritedIds.contains(a.getId()));
             return map;
         }).collect(Collectors.toList());
+    }
+
+    /** 将历史 SQL 导入的简单 HTML 正文兼容转换为 Markdown，保证目录与前端安全渲染一致 */
+    private String normalizeContentToMarkdown(String content) {
+        if (content == null || content.isBlank()) {
+            return "";
+        }
+        String trimmed = content.trim();
+        if (!trimmed.startsWith("<")) {
+            return content;
+        }
+        return trimmed
+                .replaceAll("(?i)<h2[^>]*>(.*?)</h2>", "\n\n## $1\n\n")
+                .replaceAll("(?i)<h3[^>]*>(.*?)</h3>", "\n\n### $1\n\n")
+                .replaceAll("(?i)<h4[^>]*>(.*?)</h4>", "\n\n#### $1\n\n")
+                .replaceAll("(?i)<strong[^>]*>(.*?)</strong>", "**$1**")
+                .replaceAll("(?i)<em[^>]*>(.*?)</em>", "*$1*")
+                .replaceAll("(?i)<li[^>]*>(.*?)</li>", "\n- $1")
+                .replaceAll("(?i)</?(ul|ol)[^>]*>", "\n")
+                .replaceAll("(?i)<p[^>]*>", "\n\n")
+                .replaceAll("(?i)</p>", "")
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("<[^>]+>", "")
+                .replaceAll("\n{3,}", "\n\n")
+                .trim();
     }
 }

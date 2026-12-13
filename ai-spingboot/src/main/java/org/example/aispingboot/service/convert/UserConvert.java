@@ -58,6 +58,9 @@ public class UserConvert {
                 .birthday(commandDTO.getBirthday())
                 .userType(commandDTO.getUserType())
                 .status(UserStatus.NORMAL.getCode())
+                .consultationMode("supportive")
+                .reminder(1)
+                .anonymous(1)
                 .createdAt(LocalDateTime.now())
                 .updatedAt(LocalDateTime.now())
                 .build();

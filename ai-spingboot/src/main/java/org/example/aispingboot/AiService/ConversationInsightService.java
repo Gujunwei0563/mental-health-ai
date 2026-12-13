@@ -134,24 +134,22 @@ public class ConversationInsightService {
                 referencesOf(emotion));
     }
 
-    /** 单条消息的风险等级 */
+    /** 单条消息的风险等级（先剥离否定短语再匹配，防止复合句中出现否定词导致漏报高危） */
     private int riskOf(String msg) {
         if (msg == null || msg.isBlank()) {
             return LOW;
         }
-        // 反向表达优先排除
+        String cleaned = msg;
         for (String neg : NEGATIONS) {
-            if (msg.contains(neg)) {
-                return LOW;
-            }
+            cleaned = cleaned.replace(neg, "");
         }
         for (String kw : HIGH_RISK_KEYWORDS) {
-            if (msg.contains(kw)) {
+            if (cleaned.contains(kw)) {
                 return HIGH;
             }
         }
         for (String kw : MEDIUM_RISK_KEYWORDS) {
-            if (msg.contains(kw)) {
+            if (cleaned.contains(kw)) {
                 return MEDIUM;
             }
         }

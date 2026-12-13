@@ -301,3 +301,47 @@ img {
     }
   }
 }
+
+/* —— 深色模式基础适配（配合 Element Plus dark/css-vars.css）—— */
+html.dark {
+  color-scheme: dark;
+
+  body {
+    background: #141a18;
+    color: #e4ece9;
+  }
+
+  .card,
+  .panel,
+  .layout__side,
+  .topbar,
+  .chat__sessions,
+  .chat__head,
+  .insight,
+  .composer,
+  .composer__box {
+    background: #1b2421 !important;
+    border-color: #2b3833 !important;
+    color: #e4ece9;
+  }
+
+  .layout__main,
+  .chat__main,
+  .msgs {
+    background: #141a18 !important;
+  }
+
+  .md-body {
+    color: #e4ece9;
+
+    strong {
+      color: #8cc2ae;
+    }
+
+    code,
+    blockquote {
+      background: #232f2b;
+      color: #cfe0da;
+    }
+  }
+}

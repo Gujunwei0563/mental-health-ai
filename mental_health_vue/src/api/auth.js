@@ -22,21 +22,41 @@ export function login(data) {
     })
 }
 
+function shortHash(str) {
+  let h = 2166136261
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
 /**
  * 注册：POST /api/user/add
  * 后端必填 username（仅字母数字下划线）、email、confirmPassword；
- * 前端表单只有 account（手机号/邮箱）+ password + nickname，这里做字段映射。
- * 后端注册成功不返回 token，因此注册后自动走一次登录，实现"注册即登录"。
+ * 前端表单只有 account（手机号/邮箱）+ password + nickname，这里做字段映射：
+ * - 手机号注册时同时回传 phone，并生成带前缀的唯一 username
+ * - 邮箱注册时若含特殊字符，附加短哈希防止 a.b@qq.com 与 a_b@qq.com 冲突
  */
 export async function register(data) {
   const account = String(data.account ?? data.username ?? '').trim()
   const isEmail = account.includes('@')
-  const username = isEmail ? account.replace(/[^a-zA-Z0-9_]/g, '_') : account
+  const isPhone = /^1[3-9]\d{9}$/.test(account)
+  let username
+  if (isPhone) {
+    username = `u_${account}`
+  } else if (isEmail) {
+    const sanitized = account.replace(/[^a-zA-Z0-9_]/g, '_')
+    username = sanitized === account ? sanitized : `${sanitized.slice(0, 38)}_${shortHash(account)}`
+  } else {
+    username = account.replace(/[^a-zA-Z0-9_]/g, '_')
+  }
   await request.post(
     '/user/add',
     {
       username,
       email: isEmail ? account : `${account}@phone.placeholder`,
+      ...(isPhone ? { phone: account } : {}),
       nickname: data.nickname || account,
       password: data.password,
       confirmPassword: data.password,

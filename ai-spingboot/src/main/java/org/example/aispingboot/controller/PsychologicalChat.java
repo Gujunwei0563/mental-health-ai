@@ -33,7 +33,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.reactive.result.view.Fragment;
 import reactor.core.publisher.Flux;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +53,9 @@ public class PsychologicalChat {
 
     @Autowired
     private org.example.aispingboot.AiService.ConversationInsightService conversationInsightService;
+
+    @Autowired(required = false)
+    private org.example.aispingboot.mapper.UserSettingsMapper userSettingsMapper;
 
     // 从当前请求的token中解析用户ID
     private Long currentUserId() {
@@ -148,7 +150,14 @@ public class PsychologicalChat {
                         log.warn("回填 messageId 失败 sessionId={}", dbSessionId, e);
                     }
 
-                    // 实时情绪识别 + 安全评估：替换原先硬编码的 neutral / low
+                    // 实时情绪识别 + 安全评估（尊重用户的 crisisAutoDetect 偏好；AI 系统提示词侧仍保留兜底危机指引）
+                    boolean crisisAutoDetect = true;
+                    if (userSettingsMapper != null) {
+                        var settings = userSettingsMapper.selectById(userId);
+                        if (settings != null && Integer.valueOf(0).equals(settings.getCrisisAutoDetect())) {
+                            crisisAutoDetect = false;
+                        }
+                    }
                     org.example.aispingboot.AiService.ConversationInsightService.Insight insight;
                     try {
                         insight = conversationInsightService.analyze(
@@ -161,7 +170,7 @@ public class PsychologicalChat {
 
                     Map<String, Object> done = new java.util.LinkedHashMap<>();
                     done.put("emotion", insight.emotion());
-                    done.put("riskLevel", insight.riskLevel());
+                    done.put("riskLevel", crisisAutoDetect ? insight.riskLevel() : "low");
                     done.put("suggestions", insight.suggestions());
                     done.put("references", insight.references());
                     done.put("usage", Map.of("totalTokens", 0));
@@ -181,8 +190,7 @@ public class PsychologicalChat {
                             .build());
                 })
                 // error 事件后必须显式结束流，否则客户端会一直等待 done 直到超时
-                .doFinally(signal -> log.debug("流式对话结束 signal={}", signal))
-                .delayElements(Duration.ofMillis(50)); // 添加延迟确保流式数据的体验
+                .doFinally(signal -> log.debug("流式对话结束 signal={}", signal));
     }
 
     // 更新会话（重命名/置顶）

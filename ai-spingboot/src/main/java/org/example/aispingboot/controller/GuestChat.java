@@ -36,6 +36,8 @@ public class GuestChat {
 
     /** 游客每日免费体验次数 */
     private static final int DAILY_QUOTA = 5;
+    /** 同 IP 每日游客总额度上限，防止客户端频繁更换 guestId 绕过限流 */
+    private static final int IP_DAILY_QUOTA = 15;
 
     @Autowired
     private PsychologicalSupportService psychologicalSupportService;
@@ -52,12 +54,19 @@ public class GuestChat {
     @jakarta.annotation.Resource
     private jakarta.servlet.http.HttpServletRequest httpRequest;
 
-    /** 复合限流键：guestId + 客户端 IP，防止客户端随意更换 guestId 绕过每日限额 */
+    /** 获取可信客户端 IP：优先读取 Nginx proxy_set_header 写入的 X-Real-IP，禁止信任客户端可控的 X-Forwarded-For 首段 */
+    private String clientIp() {
+        String ip = httpRequest.getHeader("X-Real-IP");
+        if (ip != null && !ip.isBlank()) {
+            return ip.trim();
+        }
+        String remote = httpRequest.getRemoteAddr();
+        return remote == null ? "unknown" : remote;
+    }
+
+    /** 复合限流键：guestId + 客户端 IP */
     private String rateKey(String guestId) {
-        String ip = httpRequest.getHeader("X-Forwarded-For");
-        if (ip == null || ip.isBlank()) ip = httpRequest.getRemoteAddr();
-        else ip = ip.split(",")[0].trim();
-        return guestId + "|" + ip;
+        return guestId + "|" + clientIp();
     }
 
     /**
@@ -65,8 +74,10 @@ public class GuestChat {
      */
     @GetMapping("/quota")
     public Result<Map<String, Object>> quota(@RequestParam String guestId) {
-        int used = cacheService.getGuestDailyCount(rateKey(guestId));
-        int remaining = Math.max(0, DAILY_QUOTA - used);
+        String ip = clientIp();
+        int guestRemaining = Math.max(0, DAILY_QUOTA - cacheService.getGuestDailyCount(guestId + "|" + ip));
+        int ipRemaining = Math.max(0, IP_DAILY_QUOTA - cacheService.getGuestIpDailyCount(ip));
+        int remaining = Math.min(guestRemaining, ipRemaining);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("remaining", remaining);
         data.put("quota", DAILY_QUOTA);
@@ -74,24 +85,26 @@ public class GuestChat {
     }
 
     /**
-     * 游客流式对话。额度在首次产生内容时扣减，超限返回 SSE error 事件。
+     * 游客流式对话。同时限制 guestId 额度与单 IP 总额度，超限原子回滚并返回 SSE error 事件。
      */
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> stream(@Valid @RequestBody GuestChatDTO dto) {
         String guestId = dto.getGuestId();
+        String ip = clientIp();
+        String rateKey = guestId + "|" + ip;
 
-        String rateKey = rateKey(guestId);
-        // 先检查额度（不扣），超限直接返回 error 事件
-        if (cacheService.getGuestDailyCount(rateKey) >= DAILY_QUOTA) {
-            return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
-        }
-
-        // 扣减本次额度（首次内容产生时已通过预检，这里直接扣）
         int used = cacheService.incrGuestDailyCount(rateKey);
         if (used > DAILY_QUOTA) {
+            cacheService.decrementGuestDailyCount(rateKey);
             return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
         }
-        int remaining = Math.max(0, DAILY_QUOTA - used);
+        int ipUsed = cacheService.incrGuestIpDailyCount(ip);
+        if (ipUsed > IP_DAILY_QUOTA) {
+            cacheService.decrementGuestDailyCount(rateKey);
+            cacheService.decrementGuestIpDailyCount(ip);
+            return Flux.just(errorEvent(ResultCode.GUEST_QUOTA_EXCEEDED));
+        }
+        int remaining = Math.max(0, Math.min(DAILY_QUOTA - used, IP_DAILY_QUOTA - ipUsed));
         log.info("游客对话 guestId={} 当日第{}次，剩余{}次", mask(guestId), used, remaining);
 
         return psychologicalSupportService.streamGuestChat(guestId, dto.getUserMessage(), dto.getMode())
@@ -138,13 +151,13 @@ public class GuestChat {
                     log.error("游客流式对话失败 guestId={}", mask(guestId), error);
                     // AI 失败时退还本次扣除的额度，避免用户因服务端故障白白损失次数
                     cacheService.decrementGuestDailyCount(rateKey);
+                    cacheService.decrementGuestIpDailyCount(ip);
                     return Flux.just(ServerSentEvent.<String>builder()
                             .event("error")
                             .data(JSONUtil.toJsonStr(Result.error(ResultCode.SYSTEM_ERROR.getCode(),
                                     "AI 服务暂时不可用，请稍后再试", null)))
                             .build());
-                })
-                .delayElements(Duration.ofMillis(50));
+                });
     }
 
     private ServerSentEvent<String> errorEvent(ResultCode code) {

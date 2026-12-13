@@ -72,7 +72,11 @@ async function submit() {
     result.value = await submitAssessment(
       scale.value.id,
       {
-        answers: items.value.map((it) => ({ itemId: it.id, option: answers[it.id], score: Number(answers[it.id]) })),
+        answers: items.value.map((it) => {
+          const opt = answers[it.id]
+          const num = Number(opt)
+          return { itemId: it.id, option: opt, ...(Number.isFinite(num) ? { score: num } : {}) }
+        }),
       },
     )
     await nextTick()

@@ -1,8 +1,12 @@
 package org.example.aispingboot.controller;
 
 import com.auth0.jwt.interfaces.DecodedJWT;
+import org.example.aispingboot.DTO.response.UserLoginResponseDTO;
 import org.example.aispingboot.common.Result;
+import org.example.aispingboot.enumClass.UserStatus;
+import org.example.aispingboot.service.CacheService;
 import org.example.aispingboot.service.KnowledgeService;
+import org.example.aispingboot.service.UserService;
 import org.example.aispingboot.util.JwtTokenUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +26,12 @@ public class KnowledgeController {
     @Autowired
     private KnowledgeService knowledgeService;
 
+    @Autowired
+    private CacheService cacheService;
+
+    @Autowired
+    private UserService userService;
+
     // 从当前请求的token中解析用户ID
     private Long currentUserId() {
         String token = JwtTokenUtil.getCurrentToken();
@@ -29,14 +39,19 @@ public class KnowledgeController {
         return jwt.getClaim("userId").asLong();
     }
 
-    // 游客无 token 或 token 无效/过期时返回 null，供只读接口（文章列表/详情）使用；
-    // 公开接口不应因无效 token 抛 500。写接口仍用 currentUserId()。
+    // 游客无 token 或 token 无效/已登出/被禁用时返回 null，供只读接口（文章列表/详情）使用；
+    // 公开接口不应因无效 token 抛 500，也不能让已注销的 token 写入浏览历史或读取个人收藏态。
     private Long currentUserIdOrNull() {
         String token = JwtTokenUtil.getCurrentToken();
         if (token == null || token.isBlank()) return null;
         try {
-            return JwtTokenUtil.verifyToken(token).getClaim("userId").asLong();
-        } catch (com.auth0.jwt.exceptions.JWTVerificationException e) {
+            Long userId = JwtTokenUtil.verifyToken(token).getClaim("userId").asLong();
+            if (userId == null) return null;
+            if (!cacheService.isTokenValid(token)) return null;
+            UserLoginResponseDTO.UserDetailResponseDTO user = userService.getUserById(userId);
+            if (user == null || !UserStatus.NORMAL.getCode().equals(user.getStatus())) return null;
+            return userId;
+        } catch (RuntimeException e) {
             return null;
         }
     }

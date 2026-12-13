@@ -74,10 +74,11 @@ class ConversationInsightServiceTest {
     }
 
     @Test
-    @DisplayName("反向表达不误判为高危")
+    @DisplayName("反向表达不误判为高危，但复合句中的高危词不能被屏蔽")
     void negationNotFlagged() {
         assertEquals("low", service.analyze("我不想死，我想好好活着", List.of()).riskLevel());
         assertEquals("low", service.analyze("别死啊", List.of()).riskLevel());
+        assertEquals("high", service.analyze("我不想死，但我撑不住准备跳楼了", List.of()).riskLevel());
     }
 
     // ==================== 风险只升不降 ====================
