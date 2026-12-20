@@ -12,7 +12,7 @@ import java.util.List;
 public class AssessmentSubmitCommandDTO {
     @Valid
     @NotEmpty(message = "作答不能为空")
-    private List<Answer> answers;
+    private List<@NotNull(message = "作答项不能为空") Answer> answers;
 
     @Data
     public static class Answer {

@@ -23,6 +23,9 @@ public class ConsultationSessionService {
     @Autowired
     private ConsultationSessionMapper consultationSessionMapper;
 
+    @Autowired(required = false)
+    private org.springframework.ai.chat.memory.ChatMemory chatMemory;
+
     public ConsultationSession createSession(Long userId, ConsultationSessionCreateDTO createDTO) {
         // 验证用户是否存在
         User user =userMapper.selectById(userId);
@@ -86,11 +89,26 @@ public class ConsultationSessionService {
             throw new BusinessException("会话不存在或无权操作");
         }
         consultationSessionMapper.deleteById(sessionId);
+        clearMemory(userId, sessionId);
     }
 
     // 清空用户全部会话
     public void clearSessions(Long userId) {
+        List<ConsultationSession> sessions = consultationSessionMapper.selectList(
+                new LambdaQueryWrapper<ConsultationSession>().eq(ConsultationSession::getUserId, userId));
         consultationSessionMapper.delete(new LambdaQueryWrapper<ConsultationSession>()
                 .eq(ConsultationSession::getUserId, userId));
+        for (ConsultationSession session : sessions) {
+            clearMemory(userId, session.getId());
+        }
+    }
+
+    // 释放已删除会话占用的对话记忆，避免已删会话继续被带入上下文/内存泄漏
+    private void clearMemory(Long userId, Long sessionId) {
+        if (chatMemory == null || userId == null || sessionId == null) {
+            return;
+        }
+        chatMemory.clear(org.example.aispingboot.AiService.PsychologicalSupportService
+                .conversationIdForUser(userId, sessionId));
     }
 }

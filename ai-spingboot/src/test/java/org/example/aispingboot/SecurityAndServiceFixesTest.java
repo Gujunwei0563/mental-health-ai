@@ -97,4 +97,50 @@ class SecurityAndServiceFixesTest {
         assertNull(msg.getFeedback());
         verify(msgMapper).updateById(msg);
     }
+
+    @Test
+    @DisplayName("refresh token 以 GETDEL 原子消费，重复消费返回 null")
+    @SuppressWarnings("unchecked")
+    void consumeRefreshTokenIsAtomic() throws Exception {
+        RedisTemplate<String, Object> redis = mock(RedisTemplate.class);
+        ValueOperations<String, Object> ops = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(ops);
+        when(ops.getAndDelete(anyString())).thenReturn("7", (Object) null);
+
+        CacheService cacheService = new CacheService();
+        Field f = CacheService.class.getDeclaredField("redisTemplate");
+        f.setAccessible(true);
+        f.set(cacheService, redis);
+
+        assertEquals(7L, cacheService.consumeRefreshToken("tok"));
+        assertNull(cacheService.consumeRefreshToken("tok"));
+        verify(ops, times(2)).getAndDelete(anyString());
+    }
+
+    @Test
+    @DisplayName("@Builder 实体保留公开无参构造器，MyBatis 结果映射不依赖构造器列序兜底")
+    void builderEntitiesHaveNoArgConstructor() throws Exception {
+        assertEquals(org.example.aispingboot.entity.User.class,
+                org.example.aispingboot.entity.User.class.getDeclaredConstructor().getDeclaringClass());
+        assertEquals(org.example.aispingboot.entity.ConsultationSession.class,
+                org.example.aispingboot.entity.ConsultationSession.class.getDeclaredConstructor().getDeclaringClass());
+        assertEquals(org.example.aispingboot.entity.ConsultationMessage.class,
+                org.example.aispingboot.entity.ConsultationMessage.class.getDeclaredConstructor().getDeclaringClass());
+    }
+
+    @Test
+    @DisplayName("框架参数异常返回参数类错误码而非 500")
+    void frameworkExceptionsMapToParamErrors() {
+        org.example.aispingboot.common.GlobarExceptionHandler handler =
+                new org.example.aispingboot.common.GlobarExceptionHandler();
+
+        var missing = handler.handleMissingParam(new org.springframework.web.bind.MissingServletRequestParameterException(
+                "guestId", "String"));
+        assertEquals("4001", missing.getCode());
+
+        var mismatch = handler.handleTypeMismatch(
+                new org.springframework.web.method.annotation.MethodArgumentTypeMismatchException(
+                        "abc", Long.class, "id", null, new NumberFormatException("x")));
+        assertEquals("4002", mismatch.getCode());
+    }
 }

@@ -54,6 +54,9 @@ public class EmotionService {
             throw new BusinessException("日期格式不正确，应为yyyy-MM-dd");
         }
         String tagsJson = dto.getTags() == null ? null : JSONUtil.toJsonStr(dto.getTags());
+        if (tagsJson != null && tagsJson.length() > 500) {
+            throw new BusinessException("标签内容过长，请精简后重试");
+        }
 
         EmotionCheckin existing = emotionCheckinMapper.selectOne(new LambdaQueryWrapper<EmotionCheckin>()
                 .eq(EmotionCheckin::getUserId, userId)
@@ -99,7 +102,7 @@ public class EmotionService {
     public List<Map<String, Object>> listByMonth(Long userId, String month) {
         YearMonth ym;
         try {
-            ym = month == null || month.isBlank() ? YearMonth.now() : YearMonth.parse(month);
+            ym = month == null || month.isBlank() ? YearMonth.now(CacheService.BIZ_ZONE) : YearMonth.parse(month);
         } catch (Exception e) {
             throw new BusinessException("月份格式不正确，应为yyyy-MM");
         }

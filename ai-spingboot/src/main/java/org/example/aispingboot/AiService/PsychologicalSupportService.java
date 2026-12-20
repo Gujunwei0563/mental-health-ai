@@ -112,7 +112,7 @@ public class PsychologicalSupportService {
             }
 
             // 对话记忆按用户+会话隔离，并尊重用户的长期记忆偏好开关
-            String conversationId = "conversation_" + userId + "_" + sessionId;
+            String conversationId = conversationIdForUser(userId, dbSessionId);
             boolean memoryEnabled = true;
             if (userSettingsMapper != null && userId != null) {
                 UserSettings settings = userSettingsMapper.selectById(userId);
@@ -124,7 +124,8 @@ public class PsychologicalSupportService {
 
             // 消息顺序必须是「唯一 system 在最前 → 历史 → 本轮用户消息」。
             List<Message> messages = new ArrayList<>();
-            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage)));
+            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage,
+                    loadSessionUserMessages(dbSessionId))));
             if (useMemory) {
                 messages.addAll(chatMemory.get(conversationId));
             }
@@ -199,10 +200,18 @@ public class PsychologicalSupportService {
             String conversationId = "conversation_guest_" + guestId;
             guestMemoryLru.put(conversationId, System.currentTimeMillis());
 
+            List<Message> history = chatMemory.get(conversationId);
+            List<String> priorUserMessages = new ArrayList<>();
+            for (Message m : history) {
+                if (m instanceof UserMessage um && um.getText() != null) {
+                    priorUserMessages.add(um.getText());
+                }
+            }
+
             // 与登录链路同理：唯一 system 在最前 → 历史 → 本轮用户消息
             List<Message> messages = new ArrayList<>();
-            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage)));
-            messages.addAll(chatMemory.get(conversationId));
+            messages.add(new SystemMessage(PromptManage.systemPromptFor(mode, userMessage, priorUserMessages)));
+            messages.addAll(history);
             messages.add(new UserMessage(userMessage));
             Prompt prompt = new Prompt(messages);
 
@@ -238,6 +247,26 @@ public class PsychologicalSupportService {
             sink.onCancel(subscription::dispose);
             sink.onDispose(subscription::dispose);
         }, FluxSink.OverflowStrategy.BUFFER);
+    }
+
+    /** 会话记忆在 ChatMemory 中的 key：按用户 + 数据库会话 ID 隔离 */
+    public static String conversationIdForUser(Long userId, Long dbSessionId) {
+        return "conversation_" + userId + "_session_" + dbSessionId;
+    }
+
+    /** 读取本会话已有用户消息文本，用于系统提示词的危机兜底判断（覆盖历史，不只本轮） */
+    private List<String> loadSessionUserMessages(Long dbSessionId) {
+        List<String> result = new ArrayList<>();
+        try {
+            for (ConsultationMessageResponseDTO m : consultationMessageService.listMessagesBySession(dbSessionId)) {
+                if (m.getSenderType() != null && m.getSenderType() == 1 && m.getContent() != null) {
+                    result.add(m.getContent());
+                }
+            }
+        } catch (Exception e) {
+            // 历史读取失败不应阻断本轮对话；本轮消息的危机检测仍生效
+        }
+        return result;
     }
 
     // 获取参数中的sessionId

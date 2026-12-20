@@ -15,6 +15,7 @@ import org.example.aispingboot.mapper.KnowledgeViewHistoryMapper;
 import org.example.aispingboot.mapper.UserFavoriteMapper;
 import org.example.aispingboot.mapper.UserMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -144,14 +145,15 @@ public class KnowledgeService {
         if (article == null || article.getStatus() == null || article.getStatus() != 1) {
             throw new BusinessException("文章不存在");
         }
-        // 阅读量 +1
+        // 阅读量 +1（IFNULL 兜底历史数据为 NULL 的情况，否则 NULL + 1 永远为 NULL）
         articleMapper.update(null, new LambdaUpdateWrapper<KnowledgeArticle>()
                 .eq(KnowledgeArticle::getId, articleId)
-                .setSql("read_count = read_count + 1"));
+                .setSql("read_count = IFNULL(read_count, 0) + 1"));
         int viewCount = (article.getReadCount() == null ? 0 : article.getReadCount()) + 1;
 
         // 浏览历史 upsert（游客 userId 为 null 时跳过，避免写入空外键）
         if (userId != null) {
+            LocalDateTime now = LocalDateTime.now();
             KnowledgeViewHistory history = historyMapper.selectOne(new LambdaQueryWrapper<KnowledgeViewHistory>()
                     .eq(KnowledgeViewHistory::getUserId, userId)
                     .eq(KnowledgeViewHistory::getArticleId, articleId));
@@ -159,10 +161,15 @@ public class KnowledgeService {
                 KnowledgeViewHistory h = new KnowledgeViewHistory();
                 h.setUserId(userId);
                 h.setArticleId(articleId);
-                h.setViewedAt(LocalDateTime.now());
-                historyMapper.insert(h);
+                h.setViewedAt(now);
+                try {
+                    historyMapper.insert(h);
+                } catch (DuplicateKeyException e) {
+                    // 并发首次浏览：另一请求已插入同一 (user_id, article_id)，改为更新浏览时间
+                    updateViewHistory(userId, articleId, now);
+                }
             } else {
-                history.setViewedAt(LocalDateTime.now());
+                history.setViewedAt(now);
                 historyMapper.updateById(history);
             }
         }
@@ -174,10 +181,17 @@ public class KnowledgeService {
         return map;
     }
 
+    private void updateViewHistory(Long userId, String articleId, LocalDateTime viewedAt) {
+        historyMapper.update(null, new LambdaUpdateWrapper<KnowledgeViewHistory>()
+                .eq(KnowledgeViewHistory::getUserId, userId)
+                .eq(KnowledgeViewHistory::getArticleId, articleId)
+                .set(KnowledgeViewHistory::getViewedAt, viewedAt));
+    }
+
     // 收藏/取消收藏（幂等切换）
     public Map<String, Object> toggleFavorite(Long userId, String articleId) {
         KnowledgeArticle article = articleMapper.selectById(articleId);
-        if (article == null) {
+        if (article == null || article.getStatus() == null || article.getStatus() != 1) {
             throw new BusinessException("文章不存在");
         }
         UserFavorite existing = favoriteMapper.selectOne(new LambdaQueryWrapper<UserFavorite>()
@@ -192,7 +206,11 @@ public class KnowledgeService {
             fav.setUserId(userId);
             fav.setArticleId(articleId);
             fav.setCreatedAt(LocalDateTime.now());
-            favoriteMapper.insert(fav);
+            try {
+                favoriteMapper.insert(fav);
+            } catch (DuplicateKeyException e) {
+                // 并发收藏：另一请求已插入同一 (user_id, article_id)，结果仍为已收藏
+            }
             favorited = true;
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -222,8 +240,25 @@ public class KnowledgeService {
         List<Map<String, Object>> list = buildArticleMaps(articles, userId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("list", list);
-        result.put("total", p.getTotal());
+        // total 与列表口径一致：只统计仍然上架的收藏文章（否则已下架文章会让总数虚高）
+        result.put("total", countActiveFavorites(userId));
         return result;
+    }
+
+    // 统计用户收藏中仍为上架状态的文章数
+    private long countActiveFavorites(Long userId) {
+        List<UserFavorite> all = favoriteMapper.selectList(new LambdaQueryWrapper<UserFavorite>()
+                .eq(UserFavorite::getUserId, userId)
+                .select(UserFavorite::getArticleId));
+        if (all.isEmpty()) {
+            return 0L;
+        }
+        List<String> ids = all.stream().map(UserFavorite::getArticleId).distinct().collect(Collectors.toList());
+        Set<String> activeIds = articleMapper.selectBatchIds(ids).stream()
+                .filter(a -> a.getStatus() != null && a.getStatus() == 1)
+                .map(KnowledgeArticle::getId)
+                .collect(Collectors.toSet());
+        return all.stream().filter(f -> activeIds.contains(f.getArticleId())).count();
     }
 
     // 浏览历史

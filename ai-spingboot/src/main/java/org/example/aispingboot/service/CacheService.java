@@ -62,7 +62,24 @@ public class CacheService {
     }
 
     public Long getRefreshTokenUserId(String refreshToken) {
-        Object value = safeGet(refreshTokenKey(refreshToken));
+        return parseUserId(safeGet(refreshTokenKey(refreshToken)));
+    }
+
+    /**
+     * 原子取出并删除 refresh token（Redis GETDEL），返回其绑定的 userId。
+     * 轮换时必须用本方法而不是先查后删：并发请求携带同一 refresh token 时只有一个能成功消费。
+     * Redis 不可用时返回 null（按无效 token 处理）。
+     */
+    public Long consumeRefreshToken(String refreshToken) {
+        try {
+            Object value = redisTemplate.opsForValue().getAndDelete(refreshTokenKey(refreshToken));
+            return parseUserId(value);
+        } catch (DataAccessException e) {
+            return null;
+        }
+    }
+
+    private Long parseUserId(Object value) {
         if (value instanceof Number) {
             return ((Number) value).longValue();
         }

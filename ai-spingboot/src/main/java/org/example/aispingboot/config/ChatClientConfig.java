@@ -12,8 +12,11 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ChatClientConfig {
     @Bean
-    public ChatMemory chatMemory() {
+    public ChatMemory chatMemory(RedisChatMemoryRepository repository) {
+        // 挂 Redis Repository：会话记忆跨重启保留、多实例共享；
+        // 窗口仍为 30 条，Redis 不可用时 Repository 降级为空记忆，对话不中断。
         return MessageWindowChatMemory.builder()
+                .chatMemoryRepository(repository)
                 .maxMessages(30) // 保留最新30条消息
                 .build();
     }

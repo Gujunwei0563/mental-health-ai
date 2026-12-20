@@ -54,14 +54,27 @@ public class GuestChat {
     @jakarta.annotation.Resource
     private jakarta.servlet.http.HttpServletRequest httpRequest;
 
-    /** 获取可信客户端 IP：优先读取 Nginx proxy_set_header 写入的 X-Real-IP，禁止信任客户端可控的 X-Forwarded-For 首段 */
+    /**
+     * 获取可信客户端 IP：仅当请求来自本机反向代理（Nginx proxy_pass 127.0.0.1:8080）时才读取
+     * proxy_set_header 写入的 X-Real-IP；直连 8080 的请求无法伪造该头绕过单 IP 游客限额。
+     * 禁止信任客户端可控的 X-Forwarded-For 首段。
+     */
     private String clientIp() {
-        String ip = httpRequest.getHeader("X-Real-IP");
-        if (ip != null && !ip.isBlank()) {
-            return ip.trim();
-        }
         String remote = httpRequest.getRemoteAddr();
+        if (isLoopback(remote)) {
+            String ip = httpRequest.getHeader("X-Real-IP");
+            if (ip != null && !ip.isBlank()) {
+                return ip.trim();
+            }
+        }
         return remote == null ? "unknown" : remote;
+    }
+
+    private static boolean isLoopback(String addr) {
+        return "127.0.0.1".equals(addr)
+                || "0:0:0:0:0:0:0:1".equals(addr)
+                || "::1".equals(addr)
+                || "::ffff:127.0.0.1".equals(addr);
     }
 
     /** 复合限流键：guestId + 客户端 IP */
@@ -125,6 +138,11 @@ public class GuestChat {
                         }
                     } catch (Exception e) {
                         log.warn("游客洞察历史读取失败 guestId={}", mask(guestId), e);
+                    }
+                    // analyze 内部会再追加本轮 userMessage，这里移除刚存入记忆的本轮消息避免重复计入
+                    if (!historyUserMessages.isEmpty()
+                            && dto.getUserMessage().equals(historyUserMessages.get(historyUserMessages.size() - 1))) {
+                        historyUserMessages.remove(historyUserMessages.size() - 1);
                     }
                     org.example.aispingboot.AiService.ConversationInsightService.Insight insight;
                     try {

@@ -138,7 +138,7 @@ public class PsychologicalChat {
                     try {
                         var list = consultationMessageService.listMessagesBySession(dbSessionId);
                         for (var m : list) {
-                            // list 按 createdAt 升序：两条都取最后一条，回填的是本轮刚产生的消息
+                            // list 按 createdAt,id 升序：两条都取最后一条，回填的是本轮刚产生的消息
                             if (m.getSenderType() != null && m.getSenderType() == 1) {
                                 lastUserId = m.getId();
                                 // 收集全部用户消息用于风险扫描（风险状态只升不降）
@@ -148,6 +148,11 @@ public class PsychologicalChat {
                         }
                     } catch (Exception e) {
                         log.warn("回填 messageId 失败 sessionId={}", dbSessionId, e);
+                    }
+                    // analyze 内部会再追加本轮 userMessage，这里移除刚入库的本轮用户消息避免重复计入
+                    if (!historyUserMessages.isEmpty()
+                            && streamDTO.getUserMessage().equals(historyUserMessages.get(historyUserMessages.size() - 1))) {
+                        historyUserMessages.remove(historyUserMessages.size() - 1);
                     }
 
                     // 实时情绪识别 + 安全评估（尊重用户的 crisisAutoDetect 偏好；AI 系统提示词侧仍保留兜底危机指引）

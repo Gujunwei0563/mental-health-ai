@@ -181,14 +181,36 @@ public class PromptManage {
      * 会让 DeepSeek-V3 完全停止调用工具。
      */
     public static String systemPromptFor(String mode, String userMessage) {
+        return systemPromptFor(mode, userMessage, null);
+    }
+
+    /**
+     * 按对话模式 + 本轮用户消息 + 本会话历史用户消息返回系统提示词。
+     * <p>
+     * 危机检测覆盖历史消息：用户前几轮表达过自伤意念、本轮只说了「嗯」时，
+     * 仍必须把热线条块放进上下文（风险状态在会话内只升不降）。
+     */
+    public static String systemPromptFor(String mode, String userMessage, java.util.List<String> priorUserMessages) {
         StringBuilder sb = new StringBuilder(systemPromptFor(mode));
         String nudge = personalDataNudge(userMessage);
         if (nudge != null) {
             sb.append(nudge);
         }
-        if (isCrisis(userMessage)) {
+        if (isCrisis(userMessage) || anyCrisisInHistory(priorUserMessages)) {
             sb.append(CRISIS_BLOCK);
         }
         return sb.toString();
+    }
+
+    private static boolean anyCrisisInHistory(java.util.List<String> priorUserMessages) {
+        if (priorUserMessages == null || priorUserMessages.isEmpty()) {
+            return false;
+        }
+        for (String msg : priorUserMessages) {
+            if (isCrisis(msg)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

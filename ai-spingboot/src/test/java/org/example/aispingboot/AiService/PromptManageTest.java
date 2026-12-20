@@ -173,4 +173,21 @@ class PromptManageTest {
         assertEquals(PromptManage.systemPromptFor("guide"),
                 PromptManage.systemPromptFor("guide", "随便聊聊"));
     }
+
+    @Test
+    @DisplayName("历史消息中出现过危机表达时，本轮仍附带热线条块")
+    void historyCrisisStillAppendsCrisisBlock() {
+        String prompt = PromptManage.systemPromptFor("supportive", "嗯",
+                java.util.List.of("你好", "我不想活了", "谢谢"));
+        assertTrue(prompt.contains("危机应对"));
+        assertTrue(prompt.contains("12356"));
+    }
+
+    @Test
+    @DisplayName("历史消息无危机表达时不附带热线条块")
+    void historyWithoutCrisisDoesNotAppendCrisisBlock() {
+        String prompt = PromptManage.systemPromptFor("supportive", "嗯",
+                java.util.List.of("今天有点累", "谢谢你"));
+        assertFalse(prompt.contains("危机应对"));
+    }
 }

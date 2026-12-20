@@ -1,7 +1,9 @@
 package org.example.aispingboot.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.annotation.Resource;
+import org.example.aispingboot.AiService.PsychologicalSupportService;
 import org.example.aispingboot.DTO.command.ProfileUpdateCommandDTO;
 import org.example.aispingboot.DTO.command.SettingsUpdateCommandDTO;
 import org.example.aispingboot.DTO.command.UserLoginCommandDTO;
@@ -30,6 +32,7 @@ import org.example.aispingboot.service.CacheService;
 import org.example.aispingboot.service.convert.UserConvert;
 import org.example.aispingboot.util.JwtTokenUtil;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -66,6 +69,9 @@ public class UserService {
     private KnowledgeViewHistoryMapper knowledgeViewHistoryMapper;
     @Resource
     private UserSettingsMapper userSettingsMapper;
+
+    @Resource
+    private org.springframework.ai.chat.memory.ChatMemory chatMemory;
 
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
@@ -169,8 +175,12 @@ public class UserService {
         String encodedPassword = passwordEncoder.encode(password);
         User user = UserConvert.registerCommandToEntity(commandDTO, encodedPassword);
 
-        // 插入数据库
-        userMapper.insert(user);
+        // 插入数据库（并发注册相同用户名/邮箱/手机号时唯一索引冲突，转为业务提示而非 500）
+        try {
+            userMapper.insert(user);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("用户名、邮箱或手机号已被注册");
+        }
 
         return UserConvert.entityToDetailResponse(user);
     }
@@ -225,6 +235,8 @@ public class UserService {
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
+        boolean clearPhone = false;
+        boolean clearEmail = false;
         if (dto.getNickname() != null) {
             user.setNickname(dto.getNickname());
         }
@@ -238,6 +250,7 @@ public class UserService {
             String phone = dto.getPhone().trim();
             if (phone.isEmpty()) {
                 user.setPhone(null);
+                clearPhone = true;
             } else {
                 Long count = userMapper.selectCount(new LambdaQueryWrapper<User>()
                         .eq(User::getPhone, phone)
@@ -250,7 +263,10 @@ public class UserService {
         }
         if (dto.getEmail() != null) {
             String email = dto.getEmail().trim();
-            if (!email.isEmpty()) {
+            if (email.isEmpty()) {
+                user.setEmail(null);
+                clearEmail = true;
+            } else {
                 Long count = userMapper.selectCount(new LambdaQueryWrapper<User>()
                         .eq(User::getEmail, email)
                         .ne(User::getId, userId));
@@ -270,7 +286,18 @@ public class UserService {
             user.setAnonymous(dto.getAnonymous() ? 1 : 0);
         }
         user.setUpdatedAt(LocalDateTime.now());
-        userMapper.updateById(user);
+        try {
+            userMapper.updateById(user);
+            // updateById 默认忽略 null 字段：清空手机号/邮箱需显式 set null
+            if (clearPhone || clearEmail) {
+                LambdaUpdateWrapper<User> wrapper = new LambdaUpdateWrapper<User>().eq(User::getId, userId);
+                if (clearPhone) wrapper.set(User::getPhone, null);
+                if (clearEmail) wrapper.set(User::getEmail, null);
+                userMapper.update(null, wrapper);
+            }
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException("该手机号或邮箱已被其他账号使用");
+        }
         return UserConvert.entityToDetailResponse(user);
     }
 
@@ -283,6 +310,8 @@ public class UserService {
     // 更新偏好设置
     public Map<String, Object> updateSettings(Long userId, SettingsUpdateCommandDTO dto) {
         UserSettings settings = userSettingsMapper.selectById(userId);
+        boolean memoryWasEnabled = settings == null
+                || settings.getMemoryEnabled() == null || settings.getMemoryEnabled() == 1;
         if (settings == null) {
             settings = new UserSettings();
             settings.setUserId(userId);
@@ -313,6 +342,7 @@ public class UserService {
             settings.setMemoryEnabled(dto.getMemoryEnabled() ? 1 : 0);
         }
         settings.setUpdatedAt(LocalDateTime.now());
+        boolean memoryNowEnabled = settings.getMemoryEnabled() == null || settings.getMemoryEnabled() == 1;
         if (userSettingsMapper.selectById(userId) == null) {
             try {
                 userSettingsMapper.insert(settings);
@@ -322,11 +352,17 @@ public class UserService {
         } else {
             userSettingsMapper.updateById(settings);
         }
+        // 关闭长期记忆时立即清空已缓存的会话记忆，避免重新打开开关后旧上下文「复活」
+        if (memoryWasEnabled && !memoryNowEnabled) {
+            clearUserChatMemory(userId);
+        }
         return toSettingsMap(settings);
     }
 
     // 清空该账号全部对话与记录（保留资料与设置）
     public void clearUserData(Long userId) {
+        // 先清内存中的对话记忆，再删库（删除后 sessionId 无法再反查）
+        clearUserChatMemory(userId);
         consultationSessionMapper.delete(new LambdaQueryWrapper<ConsultationSession>()
                 .eq(ConsultationSession::getUserId, userId));
         emotionCheckinMapper.delete(new LambdaQueryWrapper<EmotionCheckin>()
@@ -337,6 +373,18 @@ public class UserService {
                 .eq(UserFavorite::getUserId, userId));
         knowledgeViewHistoryMapper.delete(new LambdaQueryWrapper<KnowledgeViewHistory>()
                 .eq(KnowledgeViewHistory::getUserId, userId));
+    }
+
+    // 清空该用户所有会话的 AI 对话记忆（内存 ChatMemory）
+    private void clearUserChatMemory(Long userId) {
+        if (chatMemory == null || userId == null) {
+            return;
+        }
+        List<ConsultationSession> sessions = consultationSessionMapper.selectList(
+                new LambdaQueryWrapper<ConsultationSession>().eq(ConsultationSession::getUserId, userId));
+        for (ConsultationSession session : sessions) {
+            chatMemory.clear(PsychologicalSupportService.conversationIdForUser(userId, session.getId()));
+        }
     }
 
     // ---------- 私有工具 ----------
